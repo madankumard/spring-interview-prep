@@ -173,7 +173,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **6.** @RestController vs @Controller + @ResponseBody
 - [x] ⭐ **7.** @PathVariable vs @RequestParam vs @RequestBody vs @RequestHeader; @RequestMapping shortcuts, consumes/produces
 - [x] **8.** ResponseEntity vs @ResponseStatus
-- [ ] ⭐ **9.** HttpMessageConverter and content negotiation
+- [x] ⭐ **9.** HttpMessageConverter and content negotiation
 - [ ] **10.** Request flow through DispatcherServlet (HandlerMapping → HandlerAdapter → converter)
 - [ ] **11.** Why DTOs instead of exposing entities
 - [ ] **12.** Filter vs HandlerInterceptor vs AOP

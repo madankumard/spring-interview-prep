@@ -356,3 +356,51 @@ class ProductNotFoundException extends RuntimeException { ... }
 
 ### Q: Is @ResponseStatus on exceptions a good practice in larger apps?
 - It's fine for simple apps, but it puts **HTTP details into domain exceptions**. Larger apps usually throw **plain domain exceptions** and map them to status codes in **one central `@RestControllerAdvice`**, which also returns a consistent **ProblemDetail** body (REST 14).
+
+## REST 9 — HttpMessageConverter and content negotiation
+
+**Answer:**
+- An **`HttpMessageConverter`** converts between **Java objects and the HTTP body**. It **reads** the request body into an object for `@RequestBody`, and **writes** the return value into the response for `@ResponseBody`.
+
+- Spring picks the converter based on the **headers**. The request's **`Content-Type`** says what format is being **sent**, and the **`Accept`** header says what format the client wants **back**. Choosing the response format this way is called **content negotiation**.
+
+- Spring Boot **auto-registers converters** based on the classpath. **Jackson** for JSON is always there with the web starter, and adding the **Jackson XML** library automatically enables XML too, **without any code changes**.
+
+**Key points:**
+- **Common converters**:
+
+| Converter | Handles |
+|---|---|
+| `StringHttpMessageConverter` | `String` ↔ `text/plain` |
+| **`JacksonJsonHttpMessageConverter`** | Objects ↔ **JSON** |
+| `JacksonXmlHttpMessageConverter` | Objects ↔ **XML** (when the XML library is present) |
+| `ByteArrayHttpMessageConverter` | `byte[]` ↔ files, binary data |
+
+- **How the response format is chosen**: Spring compares the client's **`Accept`** header with what the method can **`produce`** and what the converters support, then uses the **best match**. If nothing matches, it returns **406 Not Acceptable**.
+```http
+GET /api/products/1   Accept: application/json  →  {"id":1,"name":"Keyboard",...}
+GET /api/products/1   Accept: application/xml   →  <Product><id>1</id>...</Product>
+GET /api/products/1   Accept: text/csv          →  406 Not Acceptable
+```
+
+- **Reading the request**: for `@RequestBody`, Spring picks the converter that matches the request's **`Content-Type`**. If none can read it, or `consumes` rejects it, the result is **415 Unsupported Media Type**.
+
+- **Enabling XML in Boot** takes just one dependency. Boot sees the library and **registers the XML converter automatically**.
+```xml
+<dependency>
+    <groupId>tools.jackson.dataformat</groupId>
+    <artifactId>jackson-dataformat-xml</artifactId>
+</dependency>
+```
+
+- **What changed in Boot 4 / Spring 7**: the default is now **Jackson 3**, with the package `tools.jackson` instead of `com.fasterxml.jackson`. The converter `MappingJackson2HttpMessageConverter` is replaced by **`JacksonJsonHttpMessageConverter`**.
+
+**Follow-ups:**
+
+### Q: How do you customize JSON output, for example date format or ignoring nulls?
+- Usually through **properties**, such as `spring.jackson.default-property-inclusion: non_null`, or **annotations** on the DTO like `@JsonIgnore` and `@JsonProperty`. For more control, I define a **customizer bean** that adjusts Boot's auto-configured mapper, instead of replacing the whole converter.
+
+---
+
+### Q: Why does a String return value come back as text/plain and not JSON?
+- **`StringHttpMessageConverter`** is earlier in the converter list than Jackson, and it handles `String`, so it **writes the text as-is**. That's why returning `"hello"` gives plain text, while returning an object gives JSON.

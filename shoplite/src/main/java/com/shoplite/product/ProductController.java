@@ -11,7 +11,7 @@ import java.net.URI;
 import java.util.List;
 
 @RestController
-@RequestMapping(path = "/api/products", produces = MediaType.APPLICATION_JSON_VALUE)
+@RequestMapping(path = "/api/products", produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_XML_VALUE})
 public class ProductController {
 
     private final ProductService productService;
