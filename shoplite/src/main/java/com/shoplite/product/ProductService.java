@@ -19,19 +19,23 @@ public class ProductService {
         this.productRepository = productRepository;
     }
 
-    public List<Product> listProducts() {
-        log.info("Listing products");
-        return productRepository.findAll();
+    public List<Product> searchProducts(String name, BigDecimal maxPrice) {
+        log.info("Searching products name={} maxPrice={}", name, maxPrice);
+        return productRepository.findAll().stream()
+                .filter(p -> name == null
+                        || (p.name() != null && p.name().toLowerCase().contains(name.toLowerCase())))
+                .filter(p -> maxPrice == null || p.price().compareTo(maxPrice) <= 0)
+                .toList();
     }
 
     public Product getProduct(Long id) {
-        log.info("Fetching product {}", id);
+        log.debug("Fetching product {}", id);
         return productRepository.findById(id)
-                .orElseThrow(()-> new ProductNotFoundException(id));
+                .orElseThrow(() -> new ProductNotFoundException(id));
     }
 
     public Product createProduct(CreateProductRequest request) {
-        Product saved = productRepository.save(new Product(null, request.name(), request.price()));
+        Product saved = productRepository.save(new Product(null, request.name(), request.price(), null));
         log.info("Created product {}", saved.id());
         return saved;
     }
@@ -39,8 +43,9 @@ public class ProductService {
     public Optional<Product> replaceProduct(Long id, UpdateProductRequest request) {
         return productRepository.findById(id)
                 .map(existing -> {
-                    Product replaced = productRepository.save(new Product(id, request.name(), request.price()));
-                    log.info("Replacing product {}", id);
+                    Product replaced = productRepository.save(
+                            new Product(id, request.name(), request.price(), existing.costPrice()));
+                    log.info("Replaced product {}", id);
                     return replaced;
                 });
     }
@@ -48,28 +53,20 @@ public class ProductService {
     public Optional<Product> patchProduct(Long id, PatchProductRequest request) {
         return productRepository.findById(id)
                 .map(existing -> {
-                   Product patched = productRepository.save(
-                           new Product(id,
-                                   request.name() != null? request.name(): existing.name(),
-                                   request.price() != null ? request.price(): existing.price()));
-                   log.info("Patching product {}", id);
-                   return patched;
+                    Product patched = productRepository.save(new Product(
+                            id,
+                            request.name() != null ? request.name() : existing.name(),
+                            request.price() != null ? request.price() : existing.price(),
+                            existing.costPrice()));
+                    log.info("Patched product {}", id);
+                    return patched;
                 });
     }
 
     public void deleteProduct(Long id) {
-        if(!productRepository.deleteById(id)){
-            throw  new ProductNotFoundException(id);
+        if (!productRepository.deleteById(id)) {
+            throw new ProductNotFoundException(id);
         }
-        log.info("Delete product {}", id);
-    }
-
-    public List<Product> searchProducts(String name, BigDecimal maxPrice) {
-        log.info("Searching products name={} maxPrice={}", name, maxPrice);
-        return productRepository.findAll().stream()
-                .filter(p -> name == null
-                    || (p.name() != null && p.name().toLowerCase().contains(name.toLowerCase())))
-                .filter(p -> maxPrice == null || p.price().compareTo(maxPrice) <= 0)
-                .toList();
+        log.info("Deleted product {}", id);
     }
 }

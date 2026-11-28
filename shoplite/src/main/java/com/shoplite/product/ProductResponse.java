@@ -1,0 +1,10 @@
+package com.shoplite.product;
+
+import java.math.BigDecimal;
+
+public record ProductResponse(Long id, String name, BigDecimal price) {
+
+    static ProductResponse from(Product product) {
+        return new ProductResponse(product.id(), product.name(), product.price());
+    }
+}

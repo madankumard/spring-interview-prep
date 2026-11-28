@@ -174,8 +174,8 @@ You don't need to do them separately — answering the questions in order covers
 - [x] ⭐ **7.** @PathVariable vs @RequestParam vs @RequestBody vs @RequestHeader; @RequestMapping shortcuts, consumes/produces
 - [x] **8.** ResponseEntity vs @ResponseStatus
 - [x] ⭐ **9.** HttpMessageConverter and content negotiation
-- [ ] **10.** Request flow through DispatcherServlet (HandlerMapping → HandlerAdapter → converter)
-- [ ] **11.** Why DTOs instead of exposing entities
+- [x] **10.** Request flow through DispatcherServlet (HandlerMapping → HandlerAdapter → converter)
+- [x] **11.** Why DTOs instead of exposing entities
 - [ ] **12.** Filter vs HandlerInterceptor vs AOP
 - [ ] **13.** Spring MVC vs WebFlux — and how virtual threads change the choice
 

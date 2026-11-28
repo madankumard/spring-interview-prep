@@ -404,3 +404,90 @@ GET /api/products/1   Accept: text/csv          →  406 Not Acceptable
 
 ### Q: Why does a String return value come back as text/plain and not JSON?
 - **`StringHttpMessageConverter`** is earlier in the converter list than Jackson, and it handles `String`, so it **writes the text as-is**. That's why returning `"hello"` gives plain text, while returning an object gives JSON.
+
+## REST 10 — Request flow through DispatcherServlet
+
+**Answer:**
+- **`DispatcherServlet`** is Spring MVC's **front controller**: every HTTP request goes through this **one servlet**, which routes it to the right controller method.
+
+- It asks a **`HandlerMapping`** which controller method matches the URL and HTTP method. It then uses a **`HandlerAdapter`** to **call** that method, after resolving its arguments like `@PathVariable` and `@RequestBody`.
+
+- The return value is written to the response by an **`HttpMessageConverter`**, such as Jackson for JSON. If anything throws, a **`HandlerExceptionResolver`** turns the exception into an error response.
+
+**Key points:**
+- **The flow, step by step**:
+  1. The request passes through the **servlet filters** (security, logging) and reaches the **`DispatcherServlet`**.
+  2. **`HandlerMapping`** finds the matching method, such as `ProductController#get(Long)`, using the `@GetMapping` path and the HTTP method.
+  3. **`HandlerInterceptor.preHandle`** runs, if any interceptors are registered.
+  4. **`HandlerAdapter`** resolves the method's arguments, using **converters** for `@RequestBody`, and **invokes the method**.
+  5. The return value is written as **JSON or XML** by an **`HttpMessageConverter`**, chosen through content negotiation.
+  6. If an exception is thrown, **`HandlerExceptionResolver`** maps it to a status code, including `@ResponseStatus` and `@ExceptionHandler` methods.
+  7. **`HandlerInterceptor.afterCompletion`** runs, and the response goes back through the filters.
+```text
+Client → Filters → DispatcherServlet → HandlerMapping → HandlerAdapter → Controller
+                                                                            │
+Client ← Filters ← HttpMessageConverter (JSON) ←──────── return value ──────┘
+```
+
+- **Key components**:
+
+| Component | Job |
+|---|---|
+| **DispatcherServlet** | Front controller; coordinates everything |
+| **HandlerMapping** | URL + method → which controller method |
+| **HandlerAdapter** | Calls the method and resolves its arguments |
+| **HttpMessageConverter** | Java object ↔ JSON/XML |
+| **HandlerExceptionResolver** | Exception → error response |
+
+- **REST vs server-rendered pages**: with **`@RestController`**, the converter writes the body directly. With a plain **`@Controller`** returning a view name, a **`ViewResolver`** finds a template instead, which is the step REST APIs skip.
+
+- **Seeing it live**: setting `logging.level.org.springframework.web: DEBUG` logs every step, including the mapped method, the chosen media type, and the response status.
+
+**Follow-ups:**
+
+### Q: Who registers the DispatcherServlet in Spring Boot?
+- Boot's **auto-configuration** creates it and maps it to **`/`**, so it receives every request. Before Boot, it had to be declared manually in **`web.xml`** or a `WebApplicationInitializer`.
+
+---
+
+### Q: Where do filters and interceptors fit in this flow?
+- **Filters** run **before** the `DispatcherServlet`, at the servlet level, so they see every request, including static files and errors. **Interceptors** run **inside** Spring MVC, around the controller method, after the `HandlerMapping` has picked it (REST 12).
+
+## REST 11 — Why DTOs instead of exposing entities
+
+**Answer:**
+- A **DTO** (Data Transfer Object) is a simple class, usually a **Java record**, that defines exactly **what the API sends and receives**. It's kept separate from the **entity**, which is how data is stored in the database.
+
+- Returning entities directly **leaks internal fields** (cost price, password hash, internal flags) and **ties the API to the database schema**, so renaming a column breaks clients.
+
+- With DTOs, I control the **API contract**: the database model can change freely, clients only see **what they need**, and requests can only set the fields I **allow**.
+
+**Key points:**
+- **Response DTO hides internal fields**: the entity has everything, and the DTO exposes only the public part.
+```java
+public record Product(Long id, String name, BigDecimal price, BigDecimal costPrice) { }   // internal
+
+public record ProductResponse(Long id, String name, BigDecimal price) {                  // API
+    static ProductResponse from(Product p) {
+        return new ProductResponse(p.id(), p.name(), p.price());
+    }
+}
+```
+
+- **Request DTOs prevent over-posting**: if the controller accepted the entity in `@RequestBody`, a client could send `"costPrice": 0` or `"id": 5` and **overwrite fields** it should never touch. A request DTO like `CreateProductRequest(name, price)` only **has the allowed fields**.
+
+- **JPA-specific problems with exposing entities**: Jackson serializing **lazy-loaded** relations triggers **extra queries** or a `LazyInitializationException`, and **bidirectional** relations (Order ↔ OrderItem) cause **infinite recursion** in JSON.
+
+- **Separate DTOs per use case**: create, update and response often need **different fields**. For example, the client never sends an `id` on create, but always gets one back. That's why ShopLite has `CreateProductRequest`, `UpdateProductRequest` and `ProductResponse`.
+
+- **Mapping**: for small apps, a **static `from()` method** on the record is enough. Larger codebases often use **MapStruct**, which generates the mapping code at compile time.
+
+**Follow-ups:**
+
+### Q: Isn't writing DTOs and mappers just extra boilerplate?
+- It's a small cost for a **stable, secure API**. **Java records** make DTOs a single line each, and the mapping is usually a few lines. For a tiny internal tool, returning entities can be acceptable, but for a public or long-lived API, DTOs are the standard.
+
+---
+
+### Q: Where should the mapping happen: controller or service?
+- Both are common. Many teams map in the **service**, so the service returns DTOs and the entity **never leaves the service layer**, which also avoids lazy-loading issues outside the transaction. Others keep services entity-based and map in the **controller**. What matters is that entities **never reach the JSON response**.

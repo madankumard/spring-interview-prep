@@ -13,8 +13,8 @@ import java.util.concurrent.atomic.AtomicLong;
 public class ProductRepository {
 
     private final Map<Long, Product> store = new ConcurrentHashMap<>(Map.of(
-            1L, new Product(1L, "Keyboard", new BigDecimal("49.99")),
-            2L, new Product(2L, "Mouse", new BigDecimal("19.99"))
+            1L, new Product(1L, "Keyboard", new BigDecimal("49.99"), new BigDecimal("22.00")),
+            2L, new Product(2L, "Mouse", new BigDecimal("19.99"), new BigDecimal("6.50"))
     ));
 
     private final AtomicLong nextId = new AtomicLong(3);
@@ -28,8 +28,8 @@ public class ProductRepository {
     }
 
     public Product save(Product product) {
-        Long id = product.id() !=null? product.id() : nextId.getAndIncrement();
-        Product saved = new Product(id, product.name(),  product.price());
+        Long id = product.id() != null ? product.id() : nextId.getAndIncrement();
+        Product saved = new Product(id, product.name(), product.price(), product.costPrice());
         store.put(id, saved);
         return saved;
     }
@@ -37,5 +37,4 @@ public class ProductRepository {
     public boolean deleteById(Long id) {
         return store.remove(id) != null;
     }
-
 }
