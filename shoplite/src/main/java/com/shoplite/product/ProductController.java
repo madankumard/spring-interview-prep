@@ -1,14 +1,17 @@
 package com.shoplite.product;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/products")
+@RequestMapping(path = "/api/products", produces = MediaType.APPLICATION_JSON_VALUE)
 public class ProductController {
 
     private final ProductService productService;
@@ -18,35 +21,34 @@ public class ProductController {
     }
 
     @GetMapping
-    public List<Product> list() {
-        return productService.listProducts();
+    public List<Product> list(@RequestParam(required = false) String name,
+                              @RequestParam(required = false) BigDecimal maxPrice) {
+        return productService.searchProducts(name, maxPrice);
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Product> get(@PathVariable Long id) {
-        return productService.getProduct(id)
-                .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+    public Product get(@PathVariable Long id) {
+        return productService.getProduct(id);
     }
 
-    @PostMapping
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Product> create(@RequestBody CreateProductRequest request) {
         Product created = productService.createProduct(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(created.id())
                 .toUri();
-        return ResponseEntity.created(location).build();
+        return ResponseEntity.created(location).body(created);
     }
 
-    @PutMapping("/{id}")
+    @PutMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Product> replace(@PathVariable Long id, @RequestBody UpdateProductRequest request) {
-        return productService.replaceProduct(id,request)
+        return productService.replaceProduct(id, request)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
 
-    @PatchMapping("/{id}")
+    @PatchMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Product> patch(@PathVariable Long id, @RequestBody PatchProductRequest request) {
         return productService.patchProduct(id, request)
                 .map(ResponseEntity::ok)
@@ -54,9 +56,8 @@ public class ProductController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void>  delete(@PathVariable Long id) {
-        return productService.deleteProduct(id)
-                ? ResponseEntity.noContent().build()
-                : ResponseEntity.notFound().build();
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id) {
+        productService.deleteProduct(id);
     }
 }

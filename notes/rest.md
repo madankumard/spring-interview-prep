@@ -234,3 +234,125 @@ class ApiController {
 
 ### Q: What happens if you forget @ResponseBody on a @Controller method that returns a String?
 - Spring treats the String as a **view name** and tries to find a template with that name. If there's no template engine, it fails with a **"Circular view path"** error and a **500**, because it tries to forward back to the same URL.
+
+## REST 7 — @PathVariable vs @RequestParam vs @RequestBody vs @RequestHeader; @RequestMapping shortcuts, consumes/produces
+
+**Answer:**
+- **`@PathVariable`** reads a value from the **URL path** and identifies **which resource**, as in `/products/{id}`. **`@RequestParam`** reads **query parameters**, as in `?name=key&maxPrice=50`, usually for **filtering, sorting and paging**.
+
+- **`@RequestBody`** converts the **JSON body** into a Java object, for POST, PUT and PATCH. **`@RequestHeader`** reads an **HTTP header**, such as `Idempotency-Key` or `Authorization`.
+
+- **`@GetMapping`, `@PostMapping`** and the others are **shortcuts** for `@RequestMapping(method = ...)`. **`consumes`** restricts which request **Content-Type** a method accepts, and **`produces`** declares which response format it returns.
+
+**Key points:**
+- **`@PathVariable`**: reads part of the URL path.
+```java
+@GetMapping("/products/{id}")                       // GET /products/1
+Product get(@PathVariable Long id) { ... }          // id = 1
+```
+
+- **`@RequestParam`**: reads a query parameter, and can be optional.
+```java
+@GetMapping("/products")                            // GET /products?maxPrice=50
+List<Product> list(@RequestParam(required = false) BigDecimal maxPrice) { ... }
+```
+
+- **`@RequestBody`**: converts the JSON body into an object.
+```java
+@PostMapping("/products")                           // body: {"name":"Mouse","price":19.99}
+Product create(@RequestBody CreateProductRequest request) { ... }
+```
+
+- **`@RequestHeader`**: reads an HTTP header.
+```java
+@PostMapping("/orders")                             // header: Idempotency-Key: 7f3c...
+Order place(@RequestHeader("Idempotency-Key") String key) { ... }
+```
+
+- **Shortcuts**: `@GetMapping` is the short form of `@RequestMapping(method = GET)`.
+```java
+@RequestMapping(value = "/products", method = RequestMethod.GET)   // long form
+@GetMapping("/products")                                            // same thing
+```
+
+- **`consumes` / `produces`**: restrict the request and response formats.
+```java
+@PostMapping(path = "/products",
+             consumes = MediaType.APPLICATION_JSON_VALUE,   // other Content-Type → 415
+             produces = MediaType.APPLICATION_JSON_VALUE)   // other Accept       → 406
+```
+
+- **All four in one request**:
+```http
+PUT /api/products/1?notify=true          ← 1 = @PathVariable, notify = @RequestParam
+Idempotency-Key: 7f3c...                 ← @RequestHeader
+{"name":"Keyboard","price":39.99}        ← @RequestBody
+```
+```java
+@PutMapping("/{id}")
+ResponseEntity<Product> replace(@PathVariable Long id,
+                                @RequestParam(defaultValue = "false") boolean notify,
+                                @RequestHeader("Idempotency-Key") String key,
+                                @RequestBody UpdateProductRequest body) { ... }
+```
+
+- **Required by default**: `@PathVariable`, `@RequestParam`, `@RequestHeader` and `@RequestBody` are all **required** unless I set **`required = false`** or a **`defaultValue`**. A missing required value gives **400 Bad Request**.
+
+- **Path vs query, the rule of thumb**: the **path identifies** a resource (`/products/1`), and the **query filters** a collection (`/products?maxPrice=50`). Filters belong in the query because they're **optional** and can be **combined**.
+
+- **consumes and produces**: `consumes = "application/json"` makes Spring reject other request types with **415 Unsupported Media Type**. `produces = "application/json"` makes it reject clients that only `Accept` other formats with **406 Not Acceptable**.
+
+- **Shortcuts**: `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping` and `@DeleteMapping` are cleaner than `@RequestMapping(method = RequestMethod.GET)`. **`@RequestMapping`** on the **class** sets the shared base path, such as `/api/products`.
+
+**Follow-ups:**
+
+### Q: Why does `@PathVariable Long id` sometimes fail with "parameter name information not available"?
+- Without an explicit name like `@PathVariable("id")`, Spring reads the **Java parameter name**, which needs the **`-parameters`** compiler flag. The Spring Boot parent POM sets it, but some IDE or custom builds don't. **Spring 6.1** removed the old fallback, so this error became more common after upgrading. It appears **at request time** as a 500.
+
+## REST 8 — ResponseEntity vs @ResponseStatus
+
+**Answer:**
+- **`ResponseEntity`** gives **full control** over the response: the **status, headers and body**, decided at **runtime** in code.
+
+- **`@ResponseStatus`** sets a **fixed status** with an annotation, either on a **controller method** or on an **exception class**.
+
+- I use **`ResponseEntity`** when the status **depends on logic** or I need **headers**, like **201 + Location**. I use **`@ResponseStatus`** for simple cases, like a DELETE that always returns **204**, or an exception that always means **404**.
+
+**Key points:**
+- **ResponseEntity**: status and headers are chosen in code.
+```java
+@PostMapping
+ResponseEntity<Product> create(@RequestBody CreateProductRequest request) {
+    Product created = service.create(request);
+    return ResponseEntity.created(location).body(created);   // 201 + Location header
+}
+```
+
+- **@ResponseStatus on a method**: the same status **every time** the method succeeds, and the method can return the object or `void` directly.
+```java
+@DeleteMapping("/{id}")
+@ResponseStatus(HttpStatus.NO_CONTENT)                        // always 204
+void delete(@PathVariable Long id) { service.delete(id); }
+```
+
+- **@ResponseStatus on an exception**: when this exception is thrown anywhere, Spring returns that status **automatically**.
+```java
+@ResponseStatus(HttpStatus.NOT_FOUND)
+class ProductNotFoundException extends RuntimeException { ... }
+```
+
+- **Comparison**:
+
+| | ResponseEntity | @ResponseStatus |
+|---|---|---|
+| Status | Decided at **runtime** | **Fixed** at compile time |
+| Headers | Yes (Location, ETag, ...) | No |
+| Code style | More verbose | Cleaner method signatures |
+| Best for | 201 + Location, conditional status | 204 on DELETE, exception → 404 |
+
+- **Third option, `ResponseStatusException`**: `throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found")` sets the status **without a custom exception class**. It's handy for quick cases, but it ties the code to HTTP.
+
+**Follow-ups:**
+
+### Q: Is @ResponseStatus on exceptions a good practice in larger apps?
+- It's fine for simple apps, but it puts **HTTP details into domain exceptions**. Larger apps usually throw **plain domain exceptions** and map them to status codes in **one central `@RestControllerAdvice`**, which also returns a consistent **ProblemDetail** body (REST 14).

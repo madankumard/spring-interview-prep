@@ -171,8 +171,8 @@ You don't need to do them separately — answering the questions in order covers
 
 **Spring MVC core**
 - [x] **6.** @RestController vs @Controller + @ResponseBody
-- [ ] ⭐ **7.** @PathVariable vs @RequestParam vs @RequestBody vs @RequestHeader; @RequestMapping shortcuts, consumes/produces
-- [ ] **8.** ResponseEntity vs @ResponseStatus
+- [x] ⭐ **7.** @PathVariable vs @RequestParam vs @RequestBody vs @RequestHeader; @RequestMapping shortcuts, consumes/produces
+- [x] **8.** ResponseEntity vs @ResponseStatus
 - [ ] ⭐ **9.** HttpMessageConverter and content negotiation
 - [ ] **10.** Request flow through DispatcherServlet (HandlerMapping → HandlerAdapter → converter)
 - [ ] **11.** Why DTOs instead of exposing entities

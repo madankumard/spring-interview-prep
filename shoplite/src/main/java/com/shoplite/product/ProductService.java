@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
@@ -23,9 +24,10 @@ public class ProductService {
         return productRepository.findAll();
     }
 
-    public Optional<Product> getProduct(Long id) {
+    public Product getProduct(Long id) {
         log.info("Fetching product {}", id);
-        return productRepository.findById(id);
+        return productRepository.findById(id)
+                .orElseThrow(()-> new ProductNotFoundException(id));
     }
 
     public Product createProduct(CreateProductRequest request) {
@@ -55,9 +57,19 @@ public class ProductService {
                 });
     }
 
-    public boolean deleteProduct(Long id) {
-        boolean deleted = productRepository.deleteById(id);
-        log.info("Delete product {} -> {}", id, deleted ? "deleted" : "not found");
-        return deleted;
+    public void deleteProduct(Long id) {
+        if(!productRepository.deleteById(id)){
+            throw  new ProductNotFoundException(id);
+        }
+        log.info("Delete product {}", id);
+    }
+
+    public List<Product> searchProducts(String name, BigDecimal maxPrice) {
+        log.info("Searching products name={} maxPrice={}", name, maxPrice);
+        return productRepository.findAll().stream()
+                .filter(p -> name == null
+                    || (p.name() != null && p.name().toLowerCase().contains(name.toLowerCase())))
+                .filter(p -> maxPrice == null || p.price().compareTo(maxPrice) <= 0)
+                .toList();
     }
 }
