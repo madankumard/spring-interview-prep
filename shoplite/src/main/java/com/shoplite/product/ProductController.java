@@ -17,8 +17,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
-import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -43,9 +41,14 @@ public class ProductController {
                 .toList();
     }
 
-    @GetMapping("/{id}")
+    @GetMapping(path = "/{id}", version = "1")
     public ProductResponse get(@PathVariable Long id) {
         return ProductResponse.from(productService.getProduct(id));
+    }
+
+    @GetMapping(path = "/{id}", version = "2")
+    public ProductResponseV2 getV2(@PathVariable Long id) {
+        return ProductResponseV2.from(productService.getProduct(id));
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)

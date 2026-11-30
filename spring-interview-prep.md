@@ -38,7 +38,7 @@ You don't need to do them separately — answering the questions in order covers
 
 ### Phase 2 — Boot + REST API (3–4 days) → Boot + REST sections
 - [ ] Product & Order CRUD with @RestController, DTOs (records), ResponseEntity, 201 + Location
-- [ ] @Valid validation + @RestControllerAdvice returning ProblemDetail
+- [x] @Valid validation + @RestControllerAdvice returning ProblemDetail
 - [ ] Pagination & sorting with Pageable
 - [ ] @ConfigurationProperties for app settings; application-dev.yml / application-prod.yml
 - [ ] Idempotency key on POST /orders
@@ -180,10 +180,10 @@ You don't need to do them separately — answering the questions in order covers
 
 **Errors & validation**
 - [x] ⭐ **13.** @RestControllerAdvice + @ExceptionHandler returning ProblemDetail (RFC 9457)
-- [ ] ⭐ **14.** @Valid / @Validated, custom validators, MethodArgumentNotValidException
+- [x] ⭐ **14.** @Valid / @Validated, custom validators, MethodArgumentNotValidException
 
 **API design**
-- [ ] **15.** API versioning strategies; Spring Framework 7 built-in versioning
+- [x] **15.** API versioning strategies; Spring Framework 7 built-in versioning
 - [ ] **16.** Pagination and sorting in the API (Pageable, page/size/sort params)
 
 **HTTP clients**

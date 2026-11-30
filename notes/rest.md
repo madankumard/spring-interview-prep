@@ -650,3 +650,60 @@ public class NoHtmlValidator implements ConstraintValidator<NoHtml, String> {
 
 ### Q: Why validate in the API if the database also has constraints?
 - API validation **fails fast** with a **clear 400 and field messages**, before any business logic runs. A database constraint violation surfaces later as an **ugly 500** or a generic error, after work has already been done. Both are useful, as two layers of protection.
+
+## REST 15 — API versioning strategies; Spring Framework 7 built-in versioning
+
+**Answer:**
+- I version an API only for **breaking changes**, like removing or renaming a field or changing its type. Adding a new optional field is **backward compatible**, so it doesn't need a new version.
+
+- There are four common strategies: the **URL path** (`/api/v1/products`), a **request header** (`API-Version: 2`), a **query parameter** (`?version=2`), and a **media type parameter** (`Accept: application/json;version=2`). The path is the most visible and easiest to test. The header keeps URLs clean and stable.
+
+- Since **Spring Framework 7** (Boot 4), versioning is **built in**. You choose the strategy once in config, and then add a **`version`** attribute to the mapping, like `@GetMapping(path = "/{id}", version = "2")`. Before Spring 7, people hand-rolled this with `/v1` path prefixes or `headers = "X-API-Version=2"` conditions.
+
+**Key points:**
+- **Configure once**: Boot exposes `spring.mvc.apiversion.*` properties. The **default** is used when the client sends no version, and versions used in mappings are **detected as supported** automatically.
+```yaml
+spring:
+  mvc:
+    apiversion:
+      use:
+        header: API-Version
+      default: 1
+```
+
+- **Version per endpoint**: two methods share one URL, and Spring routes by version. A mapping **without** `version` matches **every** version, so only the endpoints that changed need a v2.
+```java
+@GetMapping(path = "/{id}", version = "1")
+public ProductResponse get(@PathVariable Long id) { ... }
+
+@GetMapping(path = "/{id}", version = "2")
+public ProductResponseV2 getV2(@PathVariable Long id) { ... }
+```
+
+- **Baseline versions**: `version = "1.2+"` means "1.2 **and any later** version". The endpoint then keeps working in new versions until a newer mapping replaces it.
+
+- **Errors are automatic**: an **unsupported** version, like `API-Version: 9`, gives **400** (`InvalidApiVersionException`). A **missing** version, when it's required and there's no default, also gives **400** (`MissingApiVersionException`). Both come back as a ProblemDetail.
+
+- **Deprecation**: an **`ApiVersionDeprecationHandler`** bean adds standard response headers (**`Deprecation`**, **`Sunset`**, **`Link`**) to calls on an old version. Clients get a warning before the version is removed.
+```java
+@Bean
+ApiVersionDeprecationHandler apiVersionDeprecationHandler() {
+    var handler = new StandardApiVersionDeprecationHandler();
+    handler.configureVersion("1").setSunsetDate(ZonedDateTime.parse("2027-06-30T00:00:00Z"));
+    return handler;
+}
+```
+
+**Follow-ups:**
+
+### Q: Which strategy would you choose, and why?
+- For a **public API**, I'd pick the **URL path**: it's obvious, cache-friendly, and easy to try in a browser. For **internal services**, a **header** keeps resource URLs stable, so a product's URL doesn't change between versions.
+
+- The most important thing is to pick **one strategy** and use it **consistently** across all services.
+
+---
+
+### Q: How do you retire an old version?
+- First, **announce** it with `Deprecation` and `Sunset` headers and in the docs. Then **monitor** traffic per version, for example with metrics tagged by version, and remove the old version only when usage drops to zero or the sunset date passes.
+
+- Support at most **two versions** at a time. Each extra version is code you still have to maintain and test.
