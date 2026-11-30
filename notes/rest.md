@@ -707,3 +707,64 @@ ApiVersionDeprecationHandler apiVersionDeprecationHandler() {
 - First, **announce** it with `Deprecation` and `Sunset` headers and in the docs. Then **monitor** traffic per version, for example with metrics tagged by version, and remove the old version only when usage drops to zero or the sunset date passes.
 
 - Support at most **two versions** at a time. Each extra version is code you still have to maintain and test.
+
+## REST 16 — RestTemplate vs WebClient vs RestClient — which to use today; HTTP interface clients (@HttpExchange)
+
+**Answer:**
+- **RestTemplate** is the old **blocking** client with many `getForObject`/`exchange` overloads. It's in **maintenance mode**: it still works, but gets no new features and is **planned for deprecation**, so new code shouldn't use it.
+
+- **WebClient** is the **reactive, non-blocking** client from WebFlux. I use it in **reactive apps**. Pulling in WebFlux just to make HTTP calls from a normal MVC app is overkill.
+
+- **RestClient** (Spring 6.1+) is the **modern blocking** client, with the same fluent style as WebClient but synchronous. It's the **default choice for Spring MVC** apps today, especially with **virtual threads**. On top of it, I define calls as an **`@HttpExchange` interface** and Spring generates the implementation, like Feign but built in.
+
+**Key points:**
+- **RestClient fluent API**: you build a request, call `retrieve()`, and convert the body. Error statuses (4xx/5xx) throw **`RestClientResponseException`** subclasses by default.
+```java
+ExchangeRates rates = restClient.get()
+        .uri("/latest?base={base}&symbols={to}", "USD", "EUR")
+        .retrieve()
+        .body(ExchangeRates.class);
+```
+
+- **HTTP interface client**: you declare an **interface** with **`@GetExchange`/`@PostExchange`**, using the same parameter annotations as controllers. Spring creates a **proxy** that makes the real call, so there's no HTTP plumbing in business code.
+```java
+@HttpExchange(accept = "application/json")
+public interface ExchangeRateClient {
+    @GetExchange("/latest")
+    ExchangeRates latest(@RequestParam String base, @RequestParam String symbols);
+}
+```
+
+- **Boot 4 registers clients for you**: **`@ImportHttpServices`** creates the proxy beans, and properties under **`spring.http.serviceclient.<group>`** set the base URL and timeouts. Before Boot 4, you wired an `HttpServiceProxyFactory` by hand for each client.
+```java
+@Configuration
+@ImportHttpServices(group = "exchange-rates", types = ExchangeRateClient.class)
+class ExchangeRateConfig { }
+```
+```yaml
+spring.http.serviceclient.exchange-rates:
+  base-url: https://api.frankfurter.dev/v1
+  connect-timeout: 2s
+  read-timeout: 3s
+```
+
+- **Production concerns**: always set **timeouts**, because the default can wait forever and tie up threads. Translate remote errors into **your own exceptions**: a bad input becomes a 400, and the other service being down becomes a **503**. Inject the **auto-configured `RestClient.Builder`** so you get **tracing/metrics** for free.
+
+**Follow-ups:**
+
+### Q: Is RestTemplate deprecated?
+- It's in **maintenance mode**: it gets bug fixes but no new features. The Spring team has announced a **planned deprecation** in favor of RestClient, which exposes the same underlying infrastructure through a cleaner API.
+
+- Existing RestTemplate code keeps working. A RestClient can even be **created from an existing RestTemplate** (`RestClient.create(restTemplate)`) to migrate gradually.
+
+---
+
+### Q: Why use an @HttpExchange interface instead of RestClient directly?
+- The interface is **declarative**: the call is defined in one place, it's **easy to read**, and it's easy to **mock in tests** because services depend on an interface.
+
+- Use RestClient directly for **one-off or dynamic** calls, such as building the URL at runtime or streaming a response.
+
+---
+
+### Q: How is this different from OpenFeign?
+- Spring Cloud **OpenFeign** does the same declarative job but is a **separate library**, and it's now in **maintenance mode**. HTTP interfaces are **built into Spring Framework**, so they're the recommended choice for new code.

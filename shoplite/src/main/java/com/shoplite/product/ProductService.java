@@ -1,5 +1,7 @@
 package com.shoplite.product;
 
+import com.shoplite.pricing.ConvertedAmount;
+import com.shoplite.pricing.CurrencyConversionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -13,10 +15,19 @@ public class ProductService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductService.class);
 
+    private static final String BASE_CURRENCY = "USD";
     private final ProductRepository productRepository;
+    private final CurrencyConversionService currencyConversionService;
 
-    public ProductService(ProductRepository productRepository) {
+    public ProductService(ProductRepository productRepository,
+                          CurrencyConversionService currencyConversionService) {
         this.productRepository = productRepository;
+        this.currencyConversionService = currencyConversionService;
+    }
+
+    public ConvertedAmount getPriceIn(Long id, String currency) {
+        Product product = getProduct(id);
+        return currencyConversionService.convert(product.price(), BASE_CURRENCY, currency);
     }
 
     public List<Product> searchProducts(String name, BigDecimal maxPrice) {

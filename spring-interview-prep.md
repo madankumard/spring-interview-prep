@@ -42,10 +42,10 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] Pagination & sorting with Pageable
 - [ ] @ConfigurationProperties for app settings; application-dev.yml / application-prod.yml
 - [ ] Idempotency key on POST /orders
-- [ ] API versioning (Spring 7 built-in or header-based)
+- [x] API versioning (Spring 7 built-in or header-based)
 - [ ] springdoc OpenAPI / Swagger UI
 - [ ] Actuator health, metrics, custom health indicator
-- [ ] A HandlerInterceptor AND a Filter that both log a request ID → compare
+- [x] A HandlerInterceptor AND a Filter that both log a request ID → compare
 - [ ] Enable virtual threads, observe thread names in logs
 
 ### Phase 3 — Data JPA deep dive (3–4 days) → JPA section
@@ -184,10 +184,9 @@ You don't need to do them separately — answering the questions in order covers
 
 **API design**
 - [x] **15.** API versioning strategies; Spring Framework 7 built-in versioning
-- [ ] **16.** Pagination and sorting in the API (Pageable, page/size/sort params)
 
 **HTTP clients**
-- [ ] ⭐ **17.** RestTemplate vs WebClient vs RestClient — which to use today; HTTP interface clients (@HttpExchange)
+- [x] ⭐ **16.** RestTemplate vs WebClient vs RestClient — which to use today; HTTP interface clients (@HttpExchange)
 
 ---
 
@@ -221,7 +220,7 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] **19.** Derived queries vs @Query (JPQL / native)
 - [ ] **20.** @Modifying and clearAutomatically
 - [ ] **21.** Specifications / Criteria API / Querydsl
-- [ ] **22.** Page vs Slice vs keyset (scroll) pagination
+- [ ] **22.** Pagination & sorting — Pageable in the API (page/size/sort params), Page vs Slice vs keyset (scroll)
 - [ ] **23.** Custom repository implementations
 - [ ] **24.** Auditing (@CreatedDate, @LastModifiedBy, @EnableJpaAuditing)
 

@@ -10,6 +10,12 @@ spring:
       use:
         header: API-Version
       default: 1
+  http:
+    serviceclient:
+      exchange-rates:
+        base-url: https://api.frankfurter.dev/v1
+        connect-timeout: 2s
+        read-timeout: 3s
 
 shoplite:
   tax:

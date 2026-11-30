@@ -1,5 +1,7 @@
 package com.shoplite.web;
 
+import com.shoplite.pricing.ExchangeRateUnavailableException;
+import com.shoplite.pricing.UnsupportedCurrencyException;
 import com.shoplite.product.ProductNotFoundException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -52,6 +54,24 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
                 "An unexpected error occurred. Please try again later.");
         problem.setTitle("Internal Server Error");
+        return problem;
+    }
+
+    @ExceptionHandler(UnsupportedCurrencyException.class)
+    public ProblemDetail handleUnsupportedCurrency(UnsupportedCurrencyException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+        problem.setType(URI.create("https://api.shoplite.com/problems/unsupported-currency"));
+        problem.setTitle("Unsupported currency");
+        problem.setProperty("currency", ex.getCurrency());
+        return problem;
+    }
+
+    @ExceptionHandler(ExchangeRateUnavailableException.class)
+    public ProblemDetail handleExchangeRateUnavailable(ExchangeRateUnavailableException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+                "Price conversion is temporarily unavailable. Please try again later.");
+        problem.setType(URI.create("https://api.shoplite.com/problems/exchange-rate-unavailable"));
+        problem.setTitle("Service unavailable");
         return problem;
     }
 }

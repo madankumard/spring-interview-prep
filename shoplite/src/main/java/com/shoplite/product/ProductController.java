@@ -1,6 +1,7 @@
 package com.shoplite.product;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -31,6 +32,14 @@ public class ProductController {
 
     public ProductController(ProductService productService) {
         this.productService = productService;
+    }
+
+    @GetMapping("/{id}/price")
+    public ProductPriceResponse price(@PathVariable Long id,
+                                      @RequestParam
+                                      @Pattern(regexp = "[A-Z]{3}", message = "must be 3-letter ISO currency code")
+                                      String currency) {
+        return ProductPriceResponse.of(id, productService.getPriceIn(id, currency));
     }
 
     @GetMapping
