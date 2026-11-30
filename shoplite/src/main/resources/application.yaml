@@ -5,6 +5,14 @@ spring:
     import:
       - optional:file:./secrets/payment.yaml
       - optional:configtree:./secrets/tree/
+  datasource:
+    url: jdbc:postgresql://localhost:5432/shoplite
+    username: shoplite
+    password: shoplite
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
   mvc:
     apiversion:
       use:
@@ -65,5 +73,7 @@ logging:
     shoplite-sales: com.shoplite.order, com.shoplite.product
   level:
     shoplite-sales: INFO
+    org.hibernate.SQL: DEBUG
+    org.springframework.jdbc.core.JdbcTemplate: DEBUG
   pattern:
     level: "%5p [rid=%X{requestId:-}]"

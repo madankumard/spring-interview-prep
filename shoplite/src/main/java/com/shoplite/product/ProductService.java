@@ -5,12 +5,14 @@ import com.shoplite.pricing.CurrencyConversionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
 @Service
+@Transactional(readOnly = true)
 public class ProductService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductService.class);
@@ -27,15 +29,15 @@ public class ProductService {
 
     public ConvertedAmount getPriceIn(Long id, String currency) {
         Product product = getProduct(id);
-        return currencyConversionService.convert(product.price(), BASE_CURRENCY, currency);
+        return currencyConversionService.convert(product.getPrice(), BASE_CURRENCY, currency);
     }
 
     public List<Product> searchProducts(String name, BigDecimal maxPrice) {
         log.info("Searching products name={} maxPrice={}", name, maxPrice);
         return productRepository.findAll().stream()
                 .filter(p -> name == null
-                        || (p.name() != null && p.name().toLowerCase().contains(name.toLowerCase())))
-                .filter(p -> maxPrice == null || p.price().compareTo(maxPrice) <= 0)
+                        || (p.getName() != null && p.getName().toLowerCase().contains(name.toLowerCase())))
+                .filter(p -> maxPrice == null || p.getPrice().compareTo(maxPrice) <= 0)
                 .toList();
     }
 
@@ -45,39 +47,41 @@ public class ProductService {
                 .orElseThrow(() -> new ProductNotFoundException(id));
     }
 
+    @Transactional
     public Product createProduct(CreateProductRequest request) {
-        Product saved = productRepository.save(new Product(null, request.name(), request.price(), null));
-        log.info("Created product {}", saved.id());
+        Product saved = productRepository.save(new Product(request.name(), request.price()));
+        log.info("Created product {}", saved.getId());
         return saved;
     }
 
+    @Transactional
     public Optional<Product> replaceProduct(Long id, UpdateProductRequest request) {
         return productRepository.findById(id)
-                .map(existing -> {
-                    Product replaced = productRepository.save(
-                            new Product(id, request.name(), request.price(), existing.costPrice()));
+                .map(product -> {
+                    product.update(request.name(), request.price());
                     log.info("Replaced product {}", id);
-                    return replaced;
+                    return product;
                 });
     }
 
+    @Transactional
     public Optional<Product> patchProduct(Long id, PatchProductRequest request) {
         return productRepository.findById(id)
-                .map(existing -> {
-                    Product patched = productRepository.save(new Product(
-                            id,
-                            request.name() != null ? request.name() : existing.name(),
-                            request.price() != null ? request.price() : existing.price(),
-                            existing.costPrice()));
+                .map(product -> {
+                    product.update(
+                            request.name() != null ? request.name() : product.getName(),
+                            request.price() != null ? request.price() : product.getPrice());
                     log.info("Patched product {}", id);
-                    return patched;
+                    return product;
                 });
     }
 
+    @Transactional
     public void deleteProduct(Long id) {
-        if (!productRepository.deleteById(id)) {
+        if (!productRepository.existsById(id)) {
             throw new ProductNotFoundException(id);
         }
+        productRepository.deleteById(id);
         log.info("Deleted product {}", id);
     }
 }

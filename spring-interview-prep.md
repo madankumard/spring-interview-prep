@@ -193,48 +193,48 @@ You don't need to do them separately — answering the questions in order covers
 ### 4. Spring Data JPA (ID: JPA)
 
 **Fundamentals**
-- [ ] **1.** JDBC vs JPA vs Hibernate vs Spring Data JPA
+- [x] **1.** JDBC vs JPA vs Hibernate vs Spring Data JPA
 - [ ] ⭐ **2.** Entity states (transient, managed, detached, removed)
 - [ ] ⭐ **3.** Persistence context and dirty checking
-- [ ] **4.** persist() vs merge()
+- [ ] **4.** persist() vs merge(); what save() really does; getReferenceById vs findById
 - [ ] **5.** Flush timing and flush modes
 
-**Mapping**
-- [ ] **6.** ID generation strategies (IDENTITY, SEQUENCE, UUID) and batching impact
-- [ ] **7.** Owning side, mappedBy, bidirectional helper methods
-- [ ] **8.** Cascade types vs orphanRemoval
-- [ ] **9.** List vs Set for to-many; MultipleBagFetchException
-- [ ] **10.** equals()/hashCode() for entities
-- [ ] **11.** @Embeddable and inheritance strategies
+**Schema & mapping**
+- [ ] ⭐ **6.** Flyway / Liquibase vs ddl-auto
+- [ ] **7.** ID generation strategies (IDENTITY, SEQUENCE, UUID) and batching impact
+- [ ] **8.** Owning side, mappedBy, bidirectional helper methods; @ManyToMany vs join entity
+- [ ] **9.** Cascade types vs orphanRemoval
+- [ ] **10.** List vs Set for to-many; MultipleBagFetchException
+- [ ] **11.** equals()/hashCode() for entities
+- [ ] **12.** @Embeddable, inheritance strategies, enum mapping (STRING vs ORDINAL), AttributeConverter, composite keys (@EmbeddedId)
 
 **Fetching & performance**
-- [ ] ⭐ **12.** LAZY vs EAGER; why ManyToOne should be lazy
-- [ ] ⭐ **13.** LazyInitializationException — right fixes vs anti-patterns
-- [ ] ⭐ **14.** N+1 problem — JOIN FETCH, @EntityGraph, batch size
-- [ ] **15.** Projections — interface, DTO, record
-- [ ] **16.** Efficient batch inserts/updates
-- [ ] **17.** L1 vs L2 cache, query cache
+- [ ] ⭐ **13.** LAZY vs EAGER; why ManyToOne should be lazy
+- [ ] ⭐ **14.** LazyInitializationException and open-in-view (OSIV) — right fixes vs anti-patterns
+- [ ] ⭐ **15.** N+1 problem — JOIN FETCH, @EntityGraph, batch size
+- [ ] **16.** Projections — interface, DTO, record
+- [ ] **17.** Efficient batch inserts/updates
+- [ ] **18.** L1 vs L2 cache, query cache
 
 **Repositories**
-- [ ] **18.** Repository hierarchy (CrudRepository, ListCrudRepository, JpaRepository)
-- [ ] **19.** Derived queries vs @Query (JPQL / native)
-- [ ] **20.** @Modifying and clearAutomatically
-- [ ] **21.** Specifications / Criteria API / Querydsl
-- [ ] **22.** Pagination & sorting — Pageable in the API (page/size/sort params), Page vs Slice vs keyset (scroll)
-- [ ] **23.** Custom repository implementations
-- [ ] **24.** Auditing (@CreatedDate, @LastModifiedBy, @EnableJpaAuditing)
+- [ ] **19.** Repository hierarchy (CrudRepository, ListCrudRepository, JpaRepository)
+- [ ] **20.** Derived queries vs @Query (JPQL / native)
+- [ ] **21.** @Modifying and clearAutomatically
+- [ ] **22.** Specifications / Criteria API / Querydsl
+- [ ] **23.** Pagination & sorting — Pageable in the API (page/size/sort params), Page vs Slice vs keyset (scroll)
+- [ ] **24.** Custom repository implementations
+- [ ] **25.** Auditing (@CreatedDate, @LastModifiedBy, @EnableJpaAuditing)
 
 **Transactions & concurrency**
-- [ ] ⭐ **25.** How @Transactional works (proxies, self-invocation, checked vs unchecked rollback)
-- [ ] ⭐ **26.** Propagation — REQUIRED vs REQUIRES_NEW
-- [ ] **27.** Isolation levels and anomalies
-- [ ] **28.** What readOnly = true really does
-- [ ] ⭐ **29.** Optimistic (@Version) vs pessimistic locking
-- [ ] **30.** ApplicationEvent, @EventListener, @TransactionalEventListener (run after commit)
+- [ ] ⭐ **26.** How @Transactional works (proxies, self-invocation, checked vs unchecked rollback)
+- [ ] ⭐ **27.** Propagation — REQUIRED vs REQUIRES_NEW
+- [ ] **28.** Isolation levels and anomalies
+- [ ] **29.** What readOnly = true really does
+- [ ] ⭐ **30.** Optimistic (@Version) vs pessimistic locking
+- [ ] **31.** ApplicationEvent, @EventListener, @TransactionalEventListener (run after commit)
 
 **Production & testing**
-- [ ] **31.** HikariCP connection pooling
-- [ ] **32.** Flyway / Liquibase vs ddl-auto
+- [ ] **32.** HikariCP connection pooling
 - [ ] **33.** @DataJpaTest with Testcontainers instead of H2
 - [ ] **34.** Soft delete (Hibernate @SoftDelete)
 

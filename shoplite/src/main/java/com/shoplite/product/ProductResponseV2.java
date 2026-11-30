@@ -10,6 +10,7 @@ public record ProductResponseV2(Long id, String name, Money price) {
     }
 
     public static ProductResponseV2 from(Product product) {
-        return new ProductResponseV2(product.id(), product.name(), new Money(product.price(), CURRENCY));
+        return new ProductResponseV2(product.getId(), product.getName(),
+                new Money(product.getPrice(), CURRENCY));
     }
 }
