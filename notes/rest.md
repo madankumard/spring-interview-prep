@@ -355,7 +355,7 @@ class ProductNotFoundException extends RuntimeException { ... }
 **Follow-ups:**
 
 ### Q: Is @ResponseStatus on exceptions a good practice in larger apps?
-- It's fine for simple apps, but it puts **HTTP details into domain exceptions**. Larger apps usually throw **plain domain exceptions** and map them to status codes in **one central `@RestControllerAdvice`**, which also returns a consistent **ProblemDetail** body (REST 14).
+- It's fine for simple apps, but it puts **HTTP details into domain exceptions**. Larger apps usually throw **plain domain exceptions** and map them to status codes in **one central `@RestControllerAdvice`**, which also returns a consistent **ProblemDetail** body (REST 13).
 
 ## REST 9 — HttpMessageConverter and content negotiation
 
@@ -491,3 +491,108 @@ public record ProductResponse(Long id, String name, BigDecimal price) {         
 
 ### Q: Where should the mapping happen: controller or service?
 - Both are common. Many teams map in the **service**, so the service returns DTOs and the entity **never leaves the service layer**, which also avoids lazy-loading issues outside the transaction. Others keep services entity-based and map in the **controller**. What matters is that entities **never reach the JSON response**.
+
+## REST 12 — Filter vs HandlerInterceptor vs AOP
+
+**Answer:**
+- A **Filter** is a **Servlet-level** component that runs **before the request reaches Spring MVC**. It sees **every request**, including static files and requests rejected by security, and works with the raw request and response.
+
+- A **HandlerInterceptor** runs **inside Spring MVC**, around the **controller method**, after Spring has picked which method will handle the request. It **knows the handler**, meaning the controller class and method.
+
+- **AOP** (an **`@Aspect`**) wraps **any Spring bean method**, such as services and repositories, not just web requests. It knows nothing about HTTP but sees the **method arguments and return value**.
+
+**Key points:**
+- **Order of execution**:
+```text
+Request → Filter → DispatcherServlet → Interceptor.preHandle → [AOP] → Controller → Service [AOP]
+Response ← Filter ← Interceptor.afterCompletion ←───────────────────────────────────────────┘
+```
+
+- **Comparison**:
+
+| | Filter | Interceptor | AOP |
+|---|---|---|---|
+| Runs | Before Spring MVC | Around the controller | Around any bean method |
+| Sees | Every request | Only controller requests | Only matching methods |
+| Used for | Security, request ID | Per-endpoint checks, timing | Transactions, caching, auditing |
+
+- **Filter**: extend **`OncePerRequestFilter`** so it runs exactly **once per request**, and register it as a `@Component`. **Spring Security itself is a chain of filters**, which is why security rejects requests before any controller runs.
+```java
+@Component
+class RequestIdFilter extends OncePerRequestFilter {
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain) {
+        MDC.put("requestId", UUID.randomUUID().toString());
+        chain.doFilter(req, res);                      // continue to the next filter / Spring MVC
+    }
+}
+```
+
+- **Interceptor**: implement **`HandlerInterceptor`**, with **`preHandle`** before the controller (return `false` to stop the request), **`postHandle`** after it, and **`afterCompletion`** at the very end. Register it with a **`WebMvcConfigurer`**, optionally for specific paths only.
+```java
+registry.addInterceptor(loggingInterceptor).addPathPatterns("/api/**");
+```
+
+- **Rule of thumb**: if it's about **HTTP in general**, use a **Filter**. If it needs to know **which controller method** runs, use an **Interceptor**. If it's **business logic that cuts across services**, like transactions or auditing, use **AOP**.
+
+**Follow-ups:**
+
+### Q: Why is Spring Security built on filters and not interceptors?
+- Security must protect **everything**: static files, error pages and even URLs with **no controller**. Filters run **before** Spring MVC, so an unauthenticated request is **rejected early**, before any application code runs.
+
+---
+
+### Q: How do you control the order of multiple filters?
+- With **`@Order`** on the filter class, or by registering it through a **`FilterRegistrationBean`** with `setOrder(...)`. Lower numbers run first. A request-ID filter should use **`Ordered.HIGHEST_PRECEDENCE`** so the ID exists even for requests that **security rejects**.
+
+## REST 13 — @RestControllerAdvice + @ExceptionHandler returning ProblemDetail (RFC 9457)
+
+**Answer:**
+- **`@RestControllerAdvice`** is a class that handles exceptions for **all controllers in one place**. Inside it, each **`@ExceptionHandler`** method catches a specific exception type and turns it into an HTTP error response.
+
+- **`ProblemDetail`** is Spring's class for the standard error format **RFC 9457**. Every error has the same JSON shape, with **`type`, `title`, `status`, `detail`** and **`instance`**, and the content type **`application/problem+json`**.
+
+- Together they give clean code and consistent errors. Controllers and services just **throw domain exceptions**, the advice maps them to the right status, and clients always get the **same error structure**.
+
+**Key points:**
+- **Handler example**: the domain exception carries no HTTP details, and the advice decides the status and body.
+```java
+@RestControllerAdvice
+class GlobalExceptionHandler {
+
+    @ExceptionHandler(ProductNotFoundException.class)
+    ProblemDetail handleNotFound(ProductNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+        problem.setTitle("Product not found");
+        problem.setProperty("productId", ex.getProductId());      // custom extra field
+        return problem;
+    }
+}
+```
+
+- **The response body**:
+```json
+{
+  "type": "about:blank",
+  "title": "Product not found",
+  "status": 404,
+  "detail": "Product 99 not found",
+  "instance": "/api/products/99",
+  "productId": 99
+}
+```
+
+- **ProblemDetail fields**: **`type`** is a URI identifying the error kind, defaulting to `about:blank`. **`title`** is a short summary, **`status`** is the HTTP code, **`detail`** explains this occurrence, and **`instance`** is the request path. **Custom properties** can be added with `setProperty`.
+
+- **Spring's own errors as ProblemDetail**: setting **`spring.mvc.problemdetails.enabled: true`** makes built-in errors like 400 (wrong type), 405, 415 and 404 (no such URL) use the same format, so the whole API is consistent.
+
+- **Catch-all for unexpected errors**: an `@ExceptionHandler(Exception.class)` returns a generic **500** ProblemDetail and **logs the stack trace**. The client never sees **internal details** like class names or SQL.
+
+**Follow-ups:**
+
+### Q: Does @RestControllerAdvice catch exceptions thrown in filters?
+- No. It only handles exceptions thrown **inside Spring MVC**, from controllers or anything they call. Exceptions in **filters**, such as Spring Security rejecting a request, happen **before** the DispatcherServlet and are handled by the filter itself or Boot's error page.
+
+---
+
+### Q: What's the difference between @ExceptionHandler in a controller and in an advice?
+- In a **controller**, it handles exceptions from **that controller only**. In a **`@RestControllerAdvice`**, it applies **globally** to all controllers. A controller-level handler **takes priority** when both match.

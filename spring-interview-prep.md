@@ -176,19 +176,18 @@ You don't need to do them separately — answering the questions in order covers
 - [x] ⭐ **9.** HttpMessageConverter and content negotiation
 - [x] **10.** Request flow through DispatcherServlet (HandlerMapping → HandlerAdapter → converter)
 - [x] **11.** Why DTOs instead of exposing entities
-- [ ] **12.** Filter vs HandlerInterceptor vs AOP
-- [ ] **13.** Spring MVC vs WebFlux — and how virtual threads change the choice
+- [x] **12.** Filter vs HandlerInterceptor vs AOP
 
 **Errors & validation**
-- [ ] ⭐ **14.** @RestControllerAdvice + @ExceptionHandler returning ProblemDetail (RFC 9457)
-- [ ] ⭐ **15.** @Valid / @Validated, custom validators, MethodArgumentNotValidException
+- [ ] ⭐ **13.** @RestControllerAdvice + @ExceptionHandler returning ProblemDetail (RFC 9457)
+- [ ] ⭐ **14.** @Valid / @Validated, custom validators, MethodArgumentNotValidException
 
 **API design**
-- [ ] **16.** API versioning strategies; Spring Framework 7 built-in versioning
-- [ ] **17.** Pagination and sorting in the API (Pageable, page/size/sort params)
+- [ ] **15.** API versioning strategies; Spring Framework 7 built-in versioning
+- [ ] **16.** Pagination and sorting in the API (Pageable, page/size/sort params)
 
 **HTTP clients**
-- [ ] ⭐ **18.** RestTemplate vs WebClient vs RestClient — which to use today; HTTP interface clients (@HttpExchange)
+- [ ] ⭐ **17.** RestTemplate vs WebClient vs RestClient — which to use today; HTTP interface clients (@HttpExchange)
 
 ---
 

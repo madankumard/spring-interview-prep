@@ -5,6 +5,9 @@ spring:
     import:
       - optional:file:./secrets/payment.yaml
       - optional:configtree:./secrets/tree/
+  mvc:
+    problemdetails:
+      enabled: true
 
 shoplite:
   tax:
@@ -54,3 +57,5 @@ logging:
     shoplite-sales: com.shoplite.order, com.shoplite.product
   level:
     shoplite-sales: INFO
+  pattern:
+    level: "%5p [rid=%X{requestId:-}]"
