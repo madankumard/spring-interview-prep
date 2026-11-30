@@ -596,3 +596,57 @@ class GlobalExceptionHandler {
 
 ### Q: What's the difference between @ExceptionHandler in a controller and in an advice?
 - In a **controller**, it handles exceptions from **that controller only**. In a **`@RestControllerAdvice`**, it applies **globally** to all controllers. A controller-level handler **takes priority** when both match.
+
+## REST 14 — @Valid / @Validated, custom validators, MethodArgumentNotValidException
+
+**Answer:**
+- I put **Bean Validation annotations** like `@NotBlank`, `@NotNull` and `@Positive` on the request DTO, and **`@Valid`** on the `@RequestBody` parameter. Spring then **validates the input before the controller method runs**.
+
+- If validation fails, Spring throws **`MethodArgumentNotValidException`**, and the client gets a **400 Bad Request**. I handle it in my `@RestControllerAdvice` to return a **ProblemDetail** listing **each invalid field** and its message.
+
+- When the built-in annotations aren't enough, I write a **custom constraint**: an annotation plus a class implementing **`ConstraintValidator`**. **`@Validated`** is Spring's variant, used for **validation groups** and for validating method parameters on **service beans and configuration properties**.
+
+**Key points:**
+- **Constraints on the DTO, `@Valid` in the controller**:
+```java
+public record CreateProductRequest(
+        @NotBlank @Size(max = 100) String name,
+        @NotNull @Positive BigDecimal price) { }
+
+@PostMapping
+ResponseEntity<ProductResponse> create(@Valid @RequestBody CreateProductRequest request) { ... }
+```
+
+- **Common annotations**: **`@NotNull`** (not null), **`@NotBlank`** (not null and not just spaces, for Strings), **`@Size`**, **`@Min`/`@Max`**, **`@Positive`**, **`@Email`**, **`@Pattern`** (regex), and **`@Past`/`@Future`** for dates.
+
+- **Returning field errors**: by default the ProblemDetail only says "Invalid request content". Overriding **`handleMethodArgumentNotValid`** in an advice that extends **`ResponseEntityExceptionHandler`** adds a clear **`errors`** map.
+```json
+{ "title": "Validation failed", "status": 400,
+  "errors": { "name": "must not be blank", "price": "must be greater than 0" } }
+```
+
+- **Custom validator**: an annotation marked with **`@Constraint`**, plus the validator class. The validator is a Spring-managed object, so it can even **inject beans**.
+```java
+@Constraint(validatedBy = NoHtmlValidator.class)
+public @interface NoHtml { String message() default "must not contain HTML"; ... }
+
+public class NoHtmlValidator implements ConstraintValidator<NoHtml, String> {
+    public boolean isValid(String value, ConstraintValidatorContext ctx) {
+        return value == null || !value.matches(".*[<>].*");
+    }
+}
+```
+
+- **Validating path and query params**: since **Spring 6.1**, constraints directly on `@RequestParam` and `@PathVariable`, like `@PositiveOrZero BigDecimal maxPrice`, are validated **automatically**, with no `@Validated` on the controller. A failure throws **`HandlerMethodValidationException`**, which is also a 400. Older answers say the controller needs `@Validated`, which is **outdated** for controllers.
+
+**Follow-ups:**
+
+### Q: What's the difference between @Valid and @Validated?
+- **`@Valid`** is the **standard Jakarta** annotation. It triggers validation and also **cascades into nested objects**, such as a list of order items inside an order.
+
+- **`@Validated`** is **Spring's** annotation. It supports **validation groups**, for example different rules for create and update, and it enables method validation on **Spring beans**, like a service method with `@NotNull` parameters or a `@ConfigurationProperties` class.
+
+---
+
+### Q: Why validate in the API if the database also has constraints?
+- API validation **fails fast** with a **clear 400 and field messages**, before any business logic runs. A database constraint violation surfaces later as an **ugly 500** or a generic error, after work has already been done. Both are useful, as two layers of protection.

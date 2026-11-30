@@ -179,7 +179,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **12.** Filter vs HandlerInterceptor vs AOP
 
 **Errors & validation**
-- [ ] ⭐ **13.** @RestControllerAdvice + @ExceptionHandler returning ProblemDetail (RFC 9457)
+- [x] ⭐ **13.** @RestControllerAdvice + @ExceptionHandler returning ProblemDetail (RFC 9457)
 - [ ] ⭐ **14.** @Valid / @Validated, custom validators, MethodArgumentNotValidException
 
 **API design**

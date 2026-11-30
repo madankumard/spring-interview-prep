@@ -1,5 +1,7 @@
 package com.shoplite.product;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.PositiveOrZero;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -35,7 +37,7 @@ public class ProductController {
 
     @GetMapping
     public List<ProductResponse> list(@RequestParam(required = false) String name,
-                                      @RequestParam(required = false) BigDecimal maxPrice) {
+                                      @RequestParam(required = false) @PositiveOrZero BigDecimal maxPrice) {
         return productService.searchProducts(name, maxPrice).stream()
                 .map(ProductResponse::from)
                 .toList();
@@ -47,7 +49,7 @@ public class ProductController {
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<ProductResponse> create(@RequestBody CreateProductRequest request) {
+    public ResponseEntity<ProductResponse> create(@Valid @RequestBody CreateProductRequest request) {
         Product created = productService.createProduct(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
@@ -58,7 +60,7 @@ public class ProductController {
 
     @PutMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProductResponse> replace(@PathVariable Long id,
-                                                   @RequestBody UpdateProductRequest request) {
+                                                   @Valid @RequestBody UpdateProductRequest request) {
         return productService.replaceProduct(id, request)
                 .map(ProductResponse::from)
                 .map(ResponseEntity::ok)
@@ -67,7 +69,7 @@ public class ProductController {
 
     @PatchMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProductResponse> patch(@PathVariable Long id,
-                                                 @RequestBody PatchProductRequest request) {
+                                                 @Valid @RequestBody PatchProductRequest request) {
         return productService.patchProduct(id, request)
                 .map(ProductResponse::from)
                 .map(ResponseEntity::ok)
