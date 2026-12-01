@@ -1,24 +1,58 @@
 package com.shoplite.order;
 
 import com.shoplite.notification.NotificationService;
+import com.shoplite.product.Product;
+import com.shoplite.product.ProductNotFoundException;
+import com.shoplite.product.ProductRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
 
 @Service
+@Transactional(readOnly = true)
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+
+    private final OrderRepository orderRepository;
+    private final ProductRepository productRepository;
     private final NotificationService notificationService;
     private final Counter ordersPlaced;
 
-    public OrderService(@Qualifier("emailNotificationService") NotificationService notificationService,
+    public OrderService(OrderRepository orderRepository,
+                        ProductRepository productRepository,
+                        @Qualifier("emailNotificationService") NotificationService notificationService,
                         MeterRegistry meterRegistry) {
+        this.orderRepository = orderRepository;
+        this.productRepository = productRepository;
         this.notificationService = notificationService;
         this.ordersPlaced = meterRegistry.counter("shoplite.orders.placed");
     }
 
-    public void placeOrder(String customerEmail, String product){
-        notificationService.send(customerEmail,"Order placed for " + product);
+    @Transactional
+    public OrderResponse placeOrder(PlaceOrderRequest request) {
+        Order order = new Order(request.customerEmail());
+        for (PlaceOrderRequest.Item line : request.items()) {
+            Product product = productRepository.findById(line.productId())
+                    .orElseThrow(() -> new ProductNotFoundException(line.productId()));
+            order.addItem(new OrderItem(product, line.quantity()));
+        }
+        Order saved = orderRepository.save(order);
+        log.info("Placed order {} with {} items, total {}",
+                saved.getId(), saved.getItems().size(), saved.getTotal());
+        notificationService.send(request.customerEmail(),
+                "Order " + saved.getId() + " placed, total " + saved.getTotal());
         ordersPlaced.increment();
+        return OrderResponse.from(saved);
+    }
+
+    public Optional<OrderResponse> findOrder(Long id) {
+        return orderRepository.findById(id).map(OrderResponse::from);
     }
 }

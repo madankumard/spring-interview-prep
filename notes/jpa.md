@@ -447,3 +447,124 @@ private UUID id;
 - **Long with a sequence** is smaller, faster to index and easy to read, so it's my default for internal tables.
 
 - **UUID** fits when ids are created outside the database, must be unique across services, or are **exposed publicly**, where a guessable `/orders/42` is a problem. In that case I prefer **UUIDv7**, or keep a Long primary key plus a separate public UUID column.
+
+## JPA 8 — Owning side, mappedBy, bidirectional helper methods; @ManyToMany vs join entity
+
+**Answer:**
+- In the database, a relationship is just **one foreign key column** in one table, for example `order_items.order_id`. In Java, a **bidirectional** relationship is **two references**: `item.order` and `order.items`. JPA needs to know which of the two it should read to write that column, and that side is the **owning side**.
+
+- The **owning side** is the one that maps the foreign key, so in a one-to-many relationship it's always the **"many" side**: the `@ManyToOne` with `@JoinColumn`. The other side is the **inverse side**: it's marked with **`mappedBy`** and is only a read-only mirror, so Hibernate **ignores it** when writing the foreign key.
+
+- Java doesn't keep the two references in sync on its own, so I add **helper methods** like `addItem()`/`removeItem()` that set **both sides** at once. That way the objects in memory always match what gets saved.
+
+- **`@ManyToMany`** creates a hidden **join table** with only two foreign keys. That's fine for a pure link like product ↔ tag, but as soon as the link needs its own data (quantity, price, date), I model the join table as a **real entity** with two `@ManyToOne`s, like `OrderItem` between `Order` and `Product`.
+
+**Key points:**
+- **Two references in Java, one column in the database**: both arrows below describe the same fact, but only one of them can control `order_items.order_id`.
+```text
+ Java objects                                Database tables
+
+ +----------------+    items (inverse)       orders          order_items
+ |     Order      |---------------------+    +----+          +----+----------+
+ | List<OrderItem>|                     |    | id |<---------| id | order_id |  <- the ONE foreign key
+ +----------------+                     v    +----+          +----+----------+
+         ^              +----------------+
+         |              |   OrderItem    |
+         +--------------| Order order    |   order (OWNING side: writes order_id)
+            order       +----------------+
+```
+
+- **The owning side maps the column**: `@ManyToOne` plus `@JoinColumn` says "this field is stored in `order_id`". It's **LAZY** so loading an item doesn't also load its order (JPA 13).
+```java
+// OrderItem: owning side
+@ManyToOne(fetch = FetchType.LAZY, optional = false)
+@JoinColumn(name = "order_id", nullable = false)
+private Order order;
+```
+
+- **The inverse side uses `mappedBy`**: `mappedBy = "order"` names the **field on the other class** that owns the relationship. It means "don't create anything for me, just look at `OrderItem.order`".
+```java
+// Order: inverse side
+@OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+private List<OrderItem> items = new ArrayList<>();
+```
+Without `mappedBy`, Hibernate treats it as a **second, separate** relationship and expects an extra join table (`orders_items`). (Cascade and orphanRemoval are JPA 9.)
+
+- **Only the owning side is saved**: whatever I put in `order.items` is ignored when Hibernate writes the foreign key.
+```text
+ What the code sets                         Result in the database
+ -----------------------------------------  ---------------------------------------
+ item.setOrder(order) + order.items.add()   correct (this is what helpers do)
+ item.setOrder(order) only                  saved correctly, but order.getItems()
+                                            in memory is missing the item
+ order.items.add(item) only                 order_id = NULL -> not-null error,
+                                            or a silently orphaned row
+```
+
+- **Helper methods keep both sides in sync**: the parent owns the operation, and the getter returns a **read-only view**, so nobody can bypass the helpers with `getItems().add(...)`.
+```java
+public void addItem(OrderItem item) {
+    items.add(item);
+    item.setOrder(this);
+}
+
+public void removeItem(OrderItem item) {
+    items.remove(item);
+    item.setOrder(null);
+}
+
+public List<OrderItem> getItems() {
+    return Collections.unmodifiableList(items);
+}
+```
+
+- **Bidirectional is optional**: a `@ManyToOne` on its own (unidirectional) is the simplest mapping and often enough. I add the `@OneToMany(mappedBy)` side only when I really navigate from parent to children. A unidirectional `@OneToMany` **without** `mappedBy` is the version to avoid: it needs a join table, or extra `UPDATE` statements to set the foreign key.
+
+- **One-to-one follows the same rule**: the side whose table has the foreign key column is the owner with `@JoinColumn`, and the other side uses `mappedBy`.
+
+- **`@ManyToMany` vs a join entity**: `@ManyToMany` hides the join table, so it can't hold extra columns. Promoting the link to an entity gives two simple one-to-many relationships that I fully control.
+```text
+ @ManyToMany (pure link)                    Join entity (link with data)
+
+ products    product_tags     tags         orders     order_items              products
+ +----+     +------------+    +----+       +----+    +----+----------+------------+----------+------------+    +----+
+ | id |<----| product_id |    | id |       | id |<---| id | order_id | product_id | quantity | unit_price |--->| id |
+ +----+     | tag_id     |--->+----+       +----+    +----+----------+------------+----------+------------+    +----+
+            +------------+
+            (only 2 FKs, no entity)                  (a real entity: OrderItem)
+```
+```java
+// pure link
+@ManyToMany
+@JoinTable(name = "product_tags",
+        joinColumns = @JoinColumn(name = "product_id"),
+        inverseJoinColumns = @JoinColumn(name = "tag_id"))
+private Set<Tag> tags = new HashSet<>();
+```
+For `@ManyToMany` I use a **`Set`**, because with a `List` Hibernate deletes **all** link rows and re-inserts them whenever one link is removed (JPA 10).
+
+**Follow-ups:**
+
+### Q: Which side should be the owning side, and why?
+- The side whose table has the **foreign key column**. In one-to-many that's always the many side (`@ManyToOne`), because each child row stores its parent's id.
+
+- JPA requires this for a bidirectional one-to-many: the `@OneToMany` side **must** be the inverse side with `mappedBy`.
+
+---
+
+### Q: What happens if you only add the child to the parent's collection?
+- The foreign key is written from the **owning side**, which is still `null`. With a `NOT NULL` column the insert fails, and without one the child is saved with **no parent**.
+
+- That's exactly the mistake helper methods prevent: `order.addItem(item)` always sets `item.order` too.
+
+---
+
+### Q: When would you avoid a bidirectional @OneToMany?
+- When the collection can be **large or unbounded**, like customer → all orders ever. Loading `customer.getOrders()` would pull thousands of rows, so I keep only `Order.customer` and use a **paged repository query** (`findByCustomerId(id, pageable)`) instead.
+
+---
+
+### Q: Why do many teams avoid @ManyToMany?
+- Because links usually **gain data later** (added date, quantity, role), and a hidden join table can't hold it, so the mapping has to be rewritten anyway.
+
+- A join entity is also easier to **query, paginate and audit**, and avoids the delete-and-reinsert behavior of `@ManyToMany` with a `List`.
