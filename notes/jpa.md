@@ -260,3 +260,63 @@ reviewRepository.save(new ProductReview(product, rating, comment)); // INSERT wi
 
 ### Q: Do you need to call save() to update an entity?
 - Not if it's **managed**: inside a transaction, dirty checking writes the change at commit (JPA 3). `save()` is needed for **new** entities, and for **detached** ones, where it does a `merge()`.
+
+## JPA 5 — Flush timing and flush modes
+
+**Answer:**
+- **Flush** means Hibernate sends its pending `INSERT`, `UPDATE` and `DELETE` statements to the database. It is **not a commit**: the SQL runs inside the open transaction, other transactions still can't see the changes, and a rollback still undoes them.
+
+- With the default flush mode, **AUTO**, Hibernate flushes at **commit**, **before a query** whose results could be affected by pending changes, and when I call **`flush()`** (or `saveAndFlush()`) myself. `IDENTITY` inserts are the exception: they run immediately, because the database has to generate the id.
+
+- The other modes are **COMMIT**, which only flushes at commit, so queries in between can see old data, and Hibernate's **MANUAL**, which only flushes when I call `flush()`. Spring uses MANUAL for **`@Transactional(readOnly = true)`**.
+
+**Key points:**
+- **Flush is not commit**: after `flush()` the `UPDATE` has run, but it can still be rolled back. Only **commit** makes it permanent and visible to other transactions.
+```java
+@Transactional
+public void reprice(Long id, BigDecimal price) {
+    productRepository.findById(id).orElseThrow().changePrice(price);
+    productRepository.flush(); // UPDATE sent now
+    throw new IllegalStateException("boom"); // rollback: the UPDATE is undone
+}
+```
+
+- **AUTO flushes before queries that need it**: before a JPQL query, Hibernate checks whether any pending change touches the tables the query reads, and flushes first if so. That's why a query in the same transaction always sees my earlier changes.
+```java
+product.changePrice(new BigDecimal("10.00"));
+long cheap = productRepository.countByPriceLessThan(new BigDecimal("20.00"));
+// SQL order: UPDATE products ..., then SELECT count(*) ...
+```
+
+- **SQL that bypasses Hibernate isn't covered**: a `JdbcClient`/`JdbcTemplate` query runs in the same transaction, but Hibernate doesn't know about it, so **no auto-flush** happens and it reads the **old values**. I call `flush()` before mixing JPA writes with plain JDBC reads.
+```java
+products.forEach(p -> p.changePrice(newPrice));
+productRepository.flush();                 // push the UPDATEs first
+ProductCatalogStats stats = statsQuery.catalogStats(); // JdbcClient now sees new prices
+```
+
+- **When to flush manually**: to see **database errors early** (a unique or foreign-key violation on that line instead of at commit), before **plain JDBC** or stored procedure calls, and in **batch loops** together with `clear()` to keep memory flat.
+
+- **COMMIT mode** delays every flush to commit. It saves work in long transactions with many queries, but those queries may return **stale** results, so it's rarely used.
+```java
+entityManager.setFlushMode(FlushModeType.COMMIT);
+```
+
+- **readOnly transactions use MANUAL**: Spring also marks the loaded entities read-only, so changes made in a `readOnly = true` method are **silently ignored**. No error and no `UPDATE`, just nothing saved.
+
+**Follow-ups:**
+
+### Q: Does flush() commit the transaction?
+- No. Flush only **sends the SQL**: the rows are changed and locked inside my transaction, but nothing is permanent until **commit**, and a rollback still undoes everything.
+
+---
+
+### Q: Why did my JdbcTemplate query not see the entity I just changed?
+- Because the change was still **pending in the persistence context**, and plain JDBC queries don't trigger Hibernate's auto-flush. Calling `entityManager.flush()` (or `saveAndFlush()`) before the JDBC query fixes it.
+
+---
+
+### Q: What happens if you change an entity inside a readOnly transaction?
+- Nothing reaches the database. The flush mode is **MANUAL** and the entities are loaded **read-only**, so dirty checking skips them.
+
+- That's why a write method in a class marked `@Transactional(readOnly = true)` needs its own plain **`@Transactional`**.

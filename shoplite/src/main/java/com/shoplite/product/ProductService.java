@@ -19,11 +19,14 @@ public class ProductService {
 
     private static final String BASE_CURRENCY = "USD";
     private final ProductRepository productRepository;
+    private final ProductStatsQuery productStatsQuery;
     private final CurrencyConversionService currencyConversionService;
 
     public ProductService(ProductRepository productRepository,
+                          ProductStatsQuery productStatsQuery,
                           CurrencyConversionService currencyConversionService) {
         this.productRepository = productRepository;
+        this.productStatsQuery = productStatsQuery;
         this.currencyConversionService = currencyConversionService;
     }
 
@@ -85,7 +88,9 @@ public class ProductService {
                     return product;
                 }).distinct()
                 .toList();
-        log.info("Repriced {} products", repriced.size());
+        productRepository.flush();
+        ProductCatalogStats stats = productStatsQuery.catalogStats();
+        log.info("Repriced {} products, catalog average price now {}", repriced.size(), stats.averagePrice());
         return repriced;
     }
 
