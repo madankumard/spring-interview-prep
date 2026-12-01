@@ -12,7 +12,8 @@ import java.math.BigDecimal;
 public class Product {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "products_seq")
+    @SequenceGenerator(name = "products_seq", sequenceName = "products_seq", allocationSize = 50)
     private Long id;
 
     @Column(nullable = false, length = 100)
@@ -23,6 +24,13 @@ public class Product {
 
     @Column(name = "cost_price", precision = 10, scale = 2)
     private BigDecimal costPrice;
+
+    @Column(name = "stock_quantity", nullable = false)
+    private int stockQuantity;
+
+    public int getStockQuantity() {
+        return stockQuantity;
+    }
 
     protected Product() {}
 

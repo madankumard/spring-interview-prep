@@ -200,8 +200,8 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **5.** Flush timing and flush modes
 
 **Schema & mapping**
-- [ ] ⭐ **6.** Flyway / Liquibase vs ddl-auto
-- [ ] **7.** ID generation strategies (IDENTITY, SEQUENCE, UUID) and batching impact
+- [x] ⭐ **6.** Flyway / Liquibase vs ddl-auto
+- [x] **7.** ID generation strategies (IDENTITY, SEQUENCE, UUID) and batching impact
 - [ ] **8.** Owning side, mappedBy, bidirectional helper methods; @ManyToMany vs join entity
 - [ ] **9.** Cascade types vs orphanRemoval
 - [ ] **10.** List vs Set for to-many; MultipleBagFetchException

@@ -70,6 +70,14 @@ public class ProductController {
         return ResponseEntity.created(location).body(ProductResponse.from(created));
     }
 
+    @PostMapping(path = "/batch", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<ProductResponse> createBatch(@Valid @RequestBody CreateProductsRequest request) {
+        return productService.createProducts(request.products()).stream()
+                .map(ProductResponse::from)
+                .toList();
+    }
+
     @PutMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProductResponse> replace(@PathVariable Long id,
                                                    @Valid @RequestBody UpdateProductRequest request) {

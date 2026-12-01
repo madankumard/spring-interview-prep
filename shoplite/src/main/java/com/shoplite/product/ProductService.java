@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -54,6 +55,15 @@ public class ProductService {
     public Product createProduct(CreateProductRequest request) {
         Product saved = productRepository.save(new Product(request.name(), request.price()));
         log.info("Created product {}", saved.getId());
+        return saved;
+    }
+
+    @Transactional
+    public List<Product> createProducts(List<CreateProductRequest> requests) {
+        List<Product> saved = productRepository.saveAll(requests.stream()
+                .map(request -> new Product(request.name(), request.price()))
+                .toList());
+        log.info("Imported {} products", saved.size());
         return saved;
     }
 

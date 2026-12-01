@@ -11,8 +11,14 @@ spring:
     password: shoplite
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        generate_statistics: false
   mvc:
     apiversion:
       use:
