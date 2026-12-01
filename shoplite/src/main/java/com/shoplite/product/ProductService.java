@@ -77,6 +77,19 @@ public class ProductService {
     }
 
     @Transactional
+    public List<Product> updatePrices(List<PriceChange> changes) {
+        List<Product> repriced = changes.stream()
+                .map(change -> {
+                    Product product = getProduct(change.productId());
+                    product.changePrice(change.price());
+                    return product;
+                }).distinct()
+                .toList();
+        log.info("Repriced {} products", repriced.size());
+        return repriced;
+    }
+
+    @Transactional
     public void deleteProduct(Long id) {
         if (!productRepository.existsById(id)) {
             throw new ProductNotFoundException(id);

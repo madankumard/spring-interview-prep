@@ -88,6 +88,13 @@ public class ProductController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @PatchMapping(path = "/prices", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public List<ProductResponse> updatePrices(@Valid @RequestBody BulkPriceUpdateRequest request) {
+        return productService.updatePrices(request.changes()).stream()
+                .map(ProductResponse::from)
+                .toList();
+    }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {

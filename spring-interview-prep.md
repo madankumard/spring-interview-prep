@@ -194,8 +194,8 @@ You don't need to do them separately — answering the questions in order covers
 
 **Fundamentals**
 - [x] **1.** JDBC vs JPA vs Hibernate vs Spring Data JPA
-- [ ] ⭐ **2.** Entity states (transient, managed, detached, removed)
-- [ ] ⭐ **3.** Persistence context and dirty checking
+- [x] ⭐ **2.** Entity states (transient, managed, detached, removed)
+- [x] ⭐ **3.** Persistence context and dirty checking
 - [ ] **4.** persist() vs merge(); what save() really does; getReferenceById vs findById
 - [ ] **5.** Flush timing and flush modes
 

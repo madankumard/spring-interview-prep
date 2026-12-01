@@ -69,3 +69,131 @@ spring:
 - No. Spring Data JPA does **no mapping itself**: it's a **repository abstraction** that generates query code and delegates everything to JPA, which means to Hibernate.
 
 - There's also **Spring Data JDBC**, a lighter option that maps aggregates straight to tables over JDBC, with **no lazy loading** and **no persistence context**. It's simpler and more predictable, but has fewer features than JPA.
+
+## JPA 2 — Entity states (transient, managed, detached, removed)
+
+**Answer:**
+- An entity is always in one of **four states**, depending on its relationship with the **persistence context**, which is the set of entities Hibernate is currently tracking for one transaction. **Transient** means it's a plain new object that Hibernate doesn't know about, and **managed** means it's tracked, so any change I make is saved automatically at flush.
+
+- **Detached** means it was managed, but the persistence context has closed, so it still has an id but changes are **no longer tracked**. **Removed** means I called `remove()` on a managed entity, and Hibernate will run the `DELETE` at flush or commit.
+
+- In a Spring app, the persistence context lives as long as the **transaction**. Entities I load inside a `@Transactional` method are managed, and once the method returns they become **detached**.
+
+**Key points:**
+- **Transient → managed**: calling `persist()` (or Spring Data's `save()` on a new entity) makes a new object managed. With `IDENTITY` ids the `INSERT` runs immediately, because the database has to generate the id.
+```java
+Product p = new Product("Keyboard", price); // transient: no id, not tracked
+productRepository.save(p);                  // managed: id assigned
+```
+
+- **Loading also gives managed entities**: anything returned by `find()`, `findById()` or a query is managed for the rest of the transaction. Changing it is enough; at commit **dirty checking** spots the change and runs the `UPDATE` without a `save()` call.
+```java
+@Transactional
+public void reprice(Long id, BigDecimal price) {
+    Product p = productRepository.findById(id).orElseThrow(); // managed
+    p.update(p.getName(), price);                             // UPDATE at commit
+}
+```
+
+- **Managed → detached** happens when the transaction ends, or on `entityManager.detach(p)` or `clear()`. A detached entity keeps its data and id, but changing it does **nothing in the database**, and touching a lazy relationship throws `LazyInitializationException`.
+
+- **Detached → managed again** happens with **`merge()`**: it copies the detached object's state onto a managed instance and **returns that managed copy**. The object I passed in stays detached, so I must use the returned one.
+```java
+Product managed = entityManager.merge(detachedProduct);
+```
+
+- **Managed → removed**: `remove()` only works on a **managed** entity. That's why Spring Data's `deleteById()` first loads the entity and then removes it, and the `DELETE` is sent at flush or commit.
+
+- **Lifecycle callbacks** let me hook into these transitions: `@PrePersist`, `@PostPersist`, `@PostLoad`, `@PreUpdate`, `@PostUpdate`, `@PreRemove`, `@PostRemove`. I put them on the entity or in a separate class registered with `@EntityListeners`.
+```java
+@Entity
+@EntityListeners(ProductLifecycleListener.class)
+public class Product { ... }
+```
+
+**Follow-ups:**
+
+### Q: What happens if you change a detached entity?
+- Nothing reaches the database, because no persistence context is tracking it. The change only lives in that Java object.
+
+- To save it, I either **load the entity inside a transaction and change the managed copy** (preferred in services), or call `merge()` with the detached object.
+
+---
+
+### Q: Can you call persist() on a detached entity?
+- No. Hibernate sees it already has an id and throws **"detached entity passed to persist"** (`PersistentObjectException`, or `EntityExistsException` in plain JPA). `persist()` is only for new, transient objects; detached ones need `merge()`.
+
+---
+
+### Q: How does an entity become detached in a typical Spring Boot app?
+- Most often the **`@Transactional` service method returns**, and the entity is passed to the controller after the persistence context has closed. That's normal, and it's why services should return **DTOs** or have everything they need already loaded.
+
+- It also happens on `entityManager.clear()` or `detach()`, and when an entity is **serialized**, for example cached or stored in an HTTP session.
+
+## JPA 3 — Persistence context and dirty checking
+
+**Answer:**
+- The **persistence context** is the set of **managed entities** that one `EntityManager` is tracking, each stored by its type and id. In Spring there's **one per transaction**: it opens when the `@Transactional` method starts and closes when it ends.
+
+- It works as a **first-level cache**: if I load the same row twice in one transaction, Hibernate runs the SQL once and gives me **the same Java object** both times. This is also called the **identity guarantee**.
+
+- **Dirty checking** is how changes get saved without calling `save()`. When Hibernate loads an entity, it keeps a **snapshot** of its original values, and at **flush** it compares every managed entity with its snapshot and runs an `UPDATE` only for the ones that changed.
+
+**Key points:**
+- **Same row, same object**: `findById` checks the persistence context first and only queries the database on a miss. Inside one transaction, two lookups of the same id give one `SELECT` and identical instances.
+```java
+@Transactional
+void check(Long id) {
+    Product a = productRepository.findById(id).orElseThrow(); // SELECT
+    Product b = productRepository.findById(id).orElseThrow(); // no SQL
+    assert a == b;
+}
+```
+
+- **Transaction-scoped**: Spring injects a **shared `EntityManager` proxy** that connects to the persistence context of the current transaction. Without a transaction, every repository call gets its own short-lived context, so entities come back already detached.
+
+- **Dirty checking replaces `save()` for updates**: I load a managed entity, change it, and the `UPDATE` happens at commit. Calling `save()` on an already managed entity does nothing extra.
+```java
+@Transactional
+public void changePrice(Long id, BigDecimal price) {
+    productRepository.findById(id).orElseThrow().changePrice(price); // UPDATE at commit
+}
+```
+
+- **Only changed entities are written**: if the new value equals the snapshot, no SQL runs. By default Hibernate updates **all columns** of a changed entity, so the statement can be reused; **`@DynamicUpdate`** makes it update only the changed columns.
+
+- **All changes are written at flush, in one transaction**: if anything throws before commit, the transaction rolls back and **none** of the changes reach the database. That makes a multi-entity update all-or-nothing for free.
+
+- **Dirty checking has a cost**: snapshots double the memory per entity, and flush compares every managed entity. For read-only work, use **`@Transactional(readOnly = true)`** so Hibernate skips snapshots. In big batch loops, `flush()` and `clear()` regularly so the context doesn't keep growing.
+
+**Follow-ups:**
+
+### Q: Is the first-level cache shared between transactions or users?
+- No. It belongs to **one transaction** and is thrown away at the end, so there's nothing to keep in sync and no stale-data risk between users.
+
+- A cache shared across transactions is the **second-level (L2) cache**, which is optional and must be configured explicitly (JPA 18).
+
+---
+
+### Q: Why was my entity updated even though I never called save()?
+- Because it was **managed**: I changed a field inside a transaction, and dirty checking found the change at flush. This surprises people when they "temporarily" change an entity, for example to format a value for a response.
+
+- To avoid it, I don't change entities just to build output. Instead, I map to a **DTO**, or use a read-only transaction.
+
+---
+
+### Q: Does a JPQL query also use the first-level cache?
+- Not for the lookup: a query **always runs SQL**, because Hibernate can't know which rows match without asking the database. Only `find()`/`findById()` by id can skip the database.
+
+- But for each row the query returns, Hibernate **reuses the instance already in the context**, so the identity guarantee still holds. It doesn't overwrite that object with the row data, so changes I made earlier in the transaction are not lost.
+```java
+@Transactional
+void demo() {
+    Product a = productRepository.findById(1L).orElseThrow(); // SELECT by id
+    Product b = productRepository.findById(1L).orElseThrow(); // no SQL: from the context
+    List<Product> found = productRepository.findByNameContainingIgnoreCase("key"); // SELECT runs again
+    assert a == b && found.get(0) == a; // same instance every time
+}
+```
+
+- If I changed a managed entity before the query, Hibernate first **auto-flushes** that change to the database, so the query results reflect it (flush modes are JPA 5).

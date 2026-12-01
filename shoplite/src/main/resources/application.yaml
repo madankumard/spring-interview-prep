@@ -73,6 +73,7 @@ logging:
     shoplite-sales: com.shoplite.order, com.shoplite.product
   level:
     shoplite-sales: INFO
+    com.shoplite.product.ProductLifecycleListener: DEBUG
     org.hibernate.SQL: DEBUG
     org.springframework.jdbc.core.JdbcTemplate: DEBUG
   pattern:
