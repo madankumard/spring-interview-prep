@@ -197,3 +197,66 @@ void demo() {
 ```
 
 - If I changed a managed entity before the query, Hibernate first **auto-flushes** that change to the database, so the query results reflect it (flush modes are JPA 5).
+
+## JPA 4 — persist() vs merge(); what save() really does; getReferenceById vs findById
+
+**Answer:**
+- **`persist()`** is for a **new** object: it makes **that same instance** managed, and the `INSERT` runs at flush (or right away with `IDENTITY` ids). **`merge()`** is for a **detached** object: it copies its state onto a managed instance, loading it with a `SELECT` if needed, and **returns that managed copy**, while the object I passed in stays detached.
+
+- Spring Data's **`save()`** simply chooses between the two: if the entity **looks new**, it calls `persist()`, otherwise `merge()`. "New" normally means the **id is null**, so entities whose id I assign myself (like a UUID) are treated as existing and get an extra `SELECT`.
+
+- **`findById()`** loads the real entity (from the persistence context or with a `SELECT`) and returns an `Optional`. **`getReferenceById()`** returns a **lazy proxy** that only knows the id, without any SQL, which is ideal for setting a foreign key like `review.setProduct(...)` without loading the product.
+
+**Key points:**
+- **persist keeps the instance**: after `persist(p)`, `p` itself is managed and gets its id. Calling it on a detached entity (one with an id) throws "detached entity passed to persist".
+```java
+Product p = new Product("Keyboard", price);
+entityManager.persist(p); // p is now managed
+```
+
+- **merge returns a copy**: I must keep working with the **returned** object, because changes to the original after `merge()` are not tracked.
+```java
+Product managed = entityManager.merge(detached);
+managed.changePrice(newPrice);  // tracked
+detached.changePrice(newPrice); // ignored
+```
+
+- **What `save()` does inside** (`SimpleJpaRepository`, simplified): it returns the managed instance, so always use the return value of `save()`.
+```java
+public <S extends T> S save(S entity) {
+    if (entityInformation.isNew(entity)) {
+        entityManager.persist(entity);
+        return entity;
+    }
+    return entityManager.merge(entity);
+}
+```
+
+- **How "new" is decided**: an entity is new if its **id is null** (or `0` for a primitive id). If it has a **`@Version` field of a wrapper type**, a null version means new instead, and an entity can also decide for itself by implementing **`Persistable.isNew()`**.
+
+- **Assigned-id gotcha**: with `@Id UUID id = UUID.randomUUID()`, `save()` sees a non-null id, calls `merge()`, and Hibernate runs a pointless `SELECT` before the `INSERT`. Adding **`@Version private Long version;`** (or `Persistable`) fixes it, so `save()` persists directly.
+
+- **`getReferenceById()` gives a proxy**: no SQL runs until I touch a field other than the id. It replaced the old **`getOne()`/`getById()`**, which are deprecated.
+```java
+Product product = productRepository.getReferenceById(productId);   // no SELECT
+reviewRepository.save(new ProductReview(product, rating, comment)); // INSERT with product_id
+```
+
+**Follow-ups:**
+
+### Q: When should you use getReferenceById instead of findById?
+- Use **`getReferenceById()`** when I only need the entity **as a foreign key**, for example linking an order item to a product, because it saves a `SELECT`. Use **`findById()`** when I need the data, or need a clean **404** when the row doesn't exist.
+
+- The trade-off: a proxy for a missing id doesn't fail right away. It fails later, either with **`EntityNotFoundException`** when I touch a field, or with a **foreign-key violation** at insert.
+
+---
+
+### Q: What's the difference between save() and saveAndFlush()?
+- `save()` only queues the change, and the SQL runs at flush (usually at commit). **`saveAndFlush()`** forces the SQL **immediately**, so database errors like a unique-constraint violation show up on that line instead of at commit.
+
+- I use `saveAndFlush()` only when I need that early error or need the database to have the row before the next step. Otherwise it just adds extra round trips.
+
+---
+
+### Q: Do you need to call save() to update an entity?
+- Not if it's **managed**: inside a transaction, dirty checking writes the change at commit (JPA 3). `save()` is needed for **new** entities, and for **detached** ones, where it does a `merge()`.

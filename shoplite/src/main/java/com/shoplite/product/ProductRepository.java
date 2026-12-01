@@ -10,6 +10,5 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-@Repository
 public interface ProductRepository extends JpaRepository<Product, Long> {
 }
