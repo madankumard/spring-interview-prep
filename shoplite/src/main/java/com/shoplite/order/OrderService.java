@@ -55,4 +55,27 @@ public class OrderService {
     public Optional<OrderResponse> findOrder(Long id) {
         return orderRepository.findById(id).map(OrderResponse::from);
     }
+
+    @Transactional
+    public Optional<OrderResponse> removeItem(Long orderId, Long itemId){
+        return orderRepository.findById(orderId)
+                .flatMap(order -> order.getItems().stream()
+                        .filter(item -> item.getId().equals(itemId))
+                        .findFirst()
+                        .map(item -> {
+                            order.removeItem(item);
+                            log.info("Removed item {} from order {}", itemId, orderId);
+                            return OrderResponse.from(order);
+                        }));
+    }
+
+    @Transactional
+    public boolean deleteOrder(Long orderId){
+        return orderRepository.findById(orderId)
+                .map(order -> {
+                    orderRepository.delete(order);
+                    log.info("Deleted order {} with {} items", orderId, order.getItems().size());
+                    return true;
+                }).orElse(false);
+    }
 }

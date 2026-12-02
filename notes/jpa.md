@@ -568,3 +568,68 @@ For `@ManyToMany` I use a **`Set`**, because with a `List` Hibernate deletes **a
 - Because links usually **gain data later** (added date, quantity, role), and a hidden join table can't hold it, so the mapping has to be rewritten anyway.
 
 - A join entity is also easier to **query, paginate and audit**, and avoids the delete-and-reinsert behavior of `@ManyToMany` with a `List`.
+
+## JPA 9 — Cascade types vs orphanRemoval
+
+**Answer:**
+- **Cascade** means "when I do an operation on the parent, do the same on its children". For example, `CascadeType.PERSIST` saves the order's items when I save the order, and `CascadeType.REMOVE` deletes them when I delete the order.
+
+- **`orphanRemoval = true`** deletes a child when it's **removed from the parent's collection**, even though the parent itself still exists. A child without its parent is an "orphan", and Hibernate deletes it.
+
+- So **cascade REMOVE** fires only when the **parent is deleted**, while **orphanRemoval** also fires when a child is **unlinked**. I use both together for children that **belong to exactly one parent** (order → order items), and never on relationships to shared entities like `@ManyToOne` to product.
+
+**Key points:**
+- **Cascade types**: `PERSIST` (save new), `MERGE` (merge detached), `REMOVE` (delete), `REFRESH` (reload from the database), `DETACH`, and **`ALL`** for all of them. They're set on the relationship from parent to children.
+```java
+@OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+private List<OrderItem> items = new ArrayList<>();
+```
+
+- **What each setting does**:
+```text
+ Action on the order              cascade = ALL only          cascade = ALL + orphanRemoval
+ -------------------------------  --------------------------  -----------------------------
+ save(new order with items)       items INSERTed              items INSERTed
+ delete(order)                    items DELETEd first         items DELETEd first
+ order.removeItem(item)           item NOT deleted: only      item DELETEd
+                                  order_id set to NULL
+                                  (fails if NOT NULL)
+```
+
+- **Cascade only goes from parent to child**: it belongs on `@OneToMany`/`@OneToOne` towards children the parent **owns**. Putting `CascadeType.REMOVE` on a `@ManyToOne` is a classic bug, because deleting one order item would try to **delete the product** that other orders still use.
+```java
+// WRONG: deleting an order item would delete the product
+@ManyToOne(cascade = CascadeType.REMOVE)
+private Product product;
+```
+
+- **orphanRemoval works through the collection**: `order.removeItem(item)` takes the item out of the list, and at flush Hibernate runs `DELETE FROM order_items WHERE id = ?`. I never call `orderItemRepository.delete(...)`, and I don't even need a repository for items.
+
+- **Cascades only run through the EntityManager**: `delete(order)` loads the items and deletes them one by one first. A **JPQL bulk delete** (`DELETE FROM Order o WHERE ...`) or `deleteAllInBatch()` goes straight to SQL and **skips cascades and orphanRemoval**, so it fails on the foreign key or leaves child rows behind.
+
+- **For large child collections**, cascade REMOVE is slow because it loads every child first. The database can do it instead with **`ON DELETE CASCADE`** on the foreign key, which Hibernate can declare with `@OnDelete(action = OnDeleteAction.CASCADE)`.
+```sql
+order_id BIGINT NOT NULL REFERENCES orders (id) ON DELETE CASCADE
+```
+
+**Follow-ups:**
+
+### Q: Why shouldn't you cascade on a @ManyToOne or @ManyToMany?
+- Because the target is **shared**: many order items point to the same product, and many products share the same tag. Cascading REMOVE would delete the shared entity, or fail on the foreign keys of everything else that still uses it.
+
+---
+
+### Q: What causes "A collection with cascade=all-delete-orphan was no longer referenced"?
+- Replacing the collection object, for example `order.setItems(new ArrayList<>())`. Hibernate tracks the **original collection instance** to find orphans, so with orphanRemoval I must **change the existing list** (`items.clear()`, `add`, `remove`) instead of assigning a new one.
+
+---
+
+### Q: Does a JPQL DELETE cascade to children?
+- No. Bulk JPQL and native deletes **bypass the persistence context**, so no cascades, no orphanRemoval and no lifecycle callbacks run. I either delete the children first in another query, or rely on `ON DELETE CASCADE` in the database.
+
+---
+
+### Q: JPA cascade REMOVE or database ON DELETE CASCADE?
+- **JPA cascade** runs entity callbacks and keeps the persistence context consistent, but it loads and deletes children **one by one**. **`ON DELETE CASCADE`** is a single fast database operation that also protects against deletes from other tools, but Hibernate doesn't know about it, so already loaded children can become stale in memory.
+
+- For small owned collections like order items, JPA cascade is fine. For huge ones, or bulk deletes, the database rule wins.
