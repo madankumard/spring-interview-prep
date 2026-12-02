@@ -8,6 +8,28 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import com.shoplite.common.Address;
+import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
+import jakarta.persistence.SequenceGenerator;
+import jakarta.persistence.Table;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 @Entity
 @Table(name = "orders")
 public class Order {
@@ -23,6 +45,20 @@ public class Order {
     @Column(name = "placed_at", nullable = false)
     private Instant placedAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private OrderStatus status;
+
+    @Column(name = "payment_method", nullable = false, length = 3)
+    private PaymentMethod paymentMethod;
+
+    @Embedded
+    @AttributeOverride(name = "street", column = @Column(name = "shipping_street", length = 200))
+    @AttributeOverride(name = "city", column = @Column(name = "shipping_city", length = 100))
+    @AttributeOverride(name = "postalCode", column = @Column(name = "shipping_postal_code", length = 20))
+    @AttributeOverride(name = "country", column = @Column(name = "shipping_country", length = 2))
+    private Address shippingAddress;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderItem> items = new ArrayList<>();
 
@@ -33,8 +69,11 @@ public class Order {
     protected Order() {
     }
 
-    public Order(String customerEmail) {
+    public Order(String customerEmail, Address shippingAddress, PaymentMethod paymentMethod) {
         this.customerEmail = customerEmail;
+        this.shippingAddress = shippingAddress;
+        this.paymentMethod = paymentMethod;
+        this.status = OrderStatus.PLACED;
         this.placedAt = Instant.now();
     }
 
@@ -69,6 +108,18 @@ public class Order {
 
     public Instant getPlacedAt() {
         return placedAt;
+    }
+
+    public OrderStatus getStatus() {
+        return status;
+    }
+
+    public PaymentMethod getPaymentMethod() {
+        return paymentMethod;
+    }
+
+    public Address getShippingAddress() {
+        return shippingAddress;
     }
 
     public List<OrderItem> getItems() {

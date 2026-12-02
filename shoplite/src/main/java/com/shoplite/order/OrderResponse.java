@@ -1,10 +1,13 @@
 package com.shoplite.order;
 
+import com.shoplite.common.Address;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
-public record OrderResponse(Long id, String customerEmail, Instant placedAt,
+public record OrderResponse(Long id, String customerEmail, Instant placedAt, OrderStatus status,
+                            PaymentMethod paymentMethod, Address shippingAddress,
                             BigDecimal total, List<Item> items) {
 
     public record Item(Long id, Long productId, String productName, int quantity,
@@ -22,6 +25,7 @@ public record OrderResponse(Long id, String customerEmail, Instant placedAt,
                         item.getLineTotal()))
                 .toList();
         return new OrderResponse(order.getId(), order.getCustomerEmail(), order.getPlacedAt(),
+                order.getStatus(), order.getPaymentMethod(), order.getShippingAddress(),
                 order.getTotal(), items);
     }
 }

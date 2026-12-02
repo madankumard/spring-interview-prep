@@ -37,7 +37,9 @@ public class OrderService {
 
     @Transactional
     public OrderResponse placeOrder(PlaceOrderRequest request) {
-        Order order = new Order(request.customerEmail());
+        Order order = new Order(request.customerEmail(),
+                request.shippingAddress().toAddress(),
+                request.paymentMethod());
         for (PlaceOrderRequest.Item line : request.items()) {
             Product product = productRepository.findById(line.productId())
                     .orElseThrow(() -> new ProductNotFoundException(line.productId()));

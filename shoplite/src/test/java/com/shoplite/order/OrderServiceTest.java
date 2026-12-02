@@ -29,8 +29,11 @@ class OrderServiceTest {
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
         OrderService service = new OrderService(orderRepository, productRepository, fake, new SimpleMeterRegistry());
 
-        OrderResponse response = service.placeOrder(
-                new PlaceOrderRequest("bob@shoplite.com", List.of(new PlaceOrderRequest.Item(1L, 2))));
+        OrderResponse response = service.placeOrder(new PlaceOrderRequest(
+                "bob@shoplite.com",
+                new PlaceOrderRequest.ShippingAddress("12 MG Road", "Pune", "411001", "IN"),
+                PaymentMethod.CARD,
+                List.of(new PlaceOrderRequest.Item(1L, 2))));
 
         assertThat(response.total()).isEqualByComparingTo("39.98");
         assertThat(response.items()).hasSize(1);

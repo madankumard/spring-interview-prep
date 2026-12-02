@@ -790,3 +790,113 @@ public int hashCode() {
 - No. JPA entities need a **no-arg constructor**, **mutable state** for dirty checking, and a **non-final class** for proxies. Records are final and immutable.
 
 - Records are perfect for **DTOs** and **projections**, like `OrderResponse`, and for `@Embeddable` values in newer Hibernate versions.
+
+## JPA 12 — @Embeddable, inheritance strategies, enum mapping (STRING vs ORDINAL), AttributeConverter, composite keys (@EmbeddedId)
+
+**Answer:**
+- These are the tools for mapping richer Java types onto plain table columns:
+  - An **`@Embeddable`** is a value object (like an address) whose fields are stored as **columns of the owning table**, with no table or id of its own.
+  - An **`AttributeConverter`** turns any Java type into one column value and back.
+  - **Enums** should be stored with **`EnumType.STRING`**, never the default **ORDINAL**.
+
+- **Inheritance** maps a class hierarchy to tables in one of three ways:
+  - **SINGLE_TABLE**: one table with a discriminator column. It's the fastest and the default.
+  - **JOINED**: one table per class, joined by the primary key.
+  - **TABLE_PER_CLASS**: a full table per concrete class.
+- When I only want to share fields like `createdAt`, I use **`@MappedSuperclass`**, which isn't an entity hierarchy at all.
+
+- A **composite key** is a primary key made of several columns. I model it as an `@Embeddable` id class used with **`@EmbeddedId`**, and it needs proper `equals()`/`hashCode()`.
+
+**Key points:**
+- **`@Embeddable` value objects** group related columns into one meaningful type, like `Address` or `Money`. Since Hibernate 6.2 an embeddable can be a **Java record**. **`@AttributeOverride`** renames the columns, so the same type can be reused as a shipping address and a billing address.
+```java
+@Embeddable
+public record Address(String street, String city, String postalCode, String country) {}
+
+@Embedded
+@AttributeOverride(name = "city", column = @Column(name = "shipping_city"))
+private Address shippingAddress;
+```
+
+- **Enums: STRING, not ORDINAL.** ORDINAL stores the **position** (0, 1, 2), so adding or reordering a constant silently turns existing `PAID` rows into `SHIPPED`. STRING stores the **name**, which is readable in SQL and safe to reorder. Renaming a constant then needs a migration.
+```java
+@Enumerated(EnumType.STRING)
+@Column(nullable = false, length = 20)
+private OrderStatus status;
+```
+
+- **`AttributeConverter`** handles anything with a custom column representation:
+  - enums stored as **stable short codes** (`"PP"` for `PAYPAL`), so Java names can change freely,
+  - value types like `Sku` or `EmailAddress`,
+  - JSON or encrypted columns.
+- With **`autoApply = true`** it's used for every attribute of that type automatically.
+```java
+@Converter(autoApply = true)
+public class PaymentMethodConverter implements AttributeConverter<PaymentMethod, String> {
+    public String convertToDatabaseColumn(PaymentMethod m) { return m == null ? null : m.getCode(); }
+    public PaymentMethod convertToEntityAttribute(String code) { return code == null ? null : PaymentMethod.fromCode(code); }
+}
+```
+
+- **Inheritance strategies**:
+  - **SINGLE_TABLE**: all subclasses in one table plus a `DTYPE` discriminator. No joins and fast polymorphic queries, but subclass columns must be **nullable**.
+  - **JOINED**: a normalized table per subclass with NOT NULL columns allowed, but every load **joins** the tables.
+  - **TABLE_PER_CLASS**: polymorphic queries need a slow **UNION**, so it's rarely used.
+```java
+@Entity
+@Inheritance(strategy = InheritanceType.SINGLE_TABLE)
+@DiscriminatorColumn(name = "payment_type")
+public abstract class Payment { @Id @GeneratedValue private Long id; private BigDecimal amount; }
+
+@Entity @DiscriminatorValue("CARD")
+public class CardPayment extends Payment { private String last4Digits; }
+```
+
+- **`@MappedSuperclass`** only **shares mapped fields** (id, audit timestamps, `@Version`) with entities. It has no table and you can't query it, so it's the right tool when there's no real "is-a" relationship.
+```java
+@MappedSuperclass
+public abstract class AuditableEntity {
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+}
+```
+
+- **Composite keys with `@EmbeddedId`**: the id class is an `@Embeddable` that implements **`Serializable`**, with **value-based `equals()`/`hashCode()`**, so a record is ideal. **`@MapsId`** links a key part to a relationship.
+  - **`@IdClass`** is the older alternative, which repeats the id fields in the entity.
+  - Many teams prefer a **surrogate id** plus a **unique constraint** on the columns instead.
+```java
+@Embeddable
+public record WishlistItemId(Long customerId, Long productId) implements Serializable {}
+
+@Entity
+public class WishlistItem {
+    @EmbeddedId private WishlistItemId id;
+    @MapsId("productId") @ManyToOne(fetch = FetchType.LAZY) private Product product;
+}
+```
+
+**Follow-ups:**
+
+### Q: Embeddable vs a separate entity — how do I choose?
+- An **embeddable** has **no identity or lifecycle of its own**: it's saved, loaded and deleted together with its owner, and two addresses with the same values are interchangeable. A separate **entity** has its own id and can be **shared or referenced** from several places, like a customer's saved address book.
+
+- If nothing ever needs to point at it directly, an embeddable is simpler and needs no join.
+
+---
+
+### Q: What happens when all columns of an embedded object are NULL?
+- Hibernate loads the embedded field as **`null`**, not as an object with null fields. Code that reads `order.getShippingAddress().city()` must handle that, for example old rows from before the column existed.
+
+---
+
+### Q: Which inheritance strategy would you pick?
+- **SINGLE_TABLE** by default, because it's the fastest, and polymorphic queries like "all payments" need no joins. I switch to **JOINED** when subclasses have many columns that must be **NOT NULL**, or when the data should be normalized.
+
+- I avoid TABLE_PER_CLASS, and I often prefer **composition** or `@MappedSuperclass` over entity inheritance altogether.
+
+---
+
+### Q: @Enumerated(STRING) or an AttributeConverter for enums?
+- **STRING** is enough when the constant names are stable and readable. A **converter** is better when the database must store **fixed codes** shared with other systems, or when I want to rename Java constants without a data migration.
+
+- Note that `@Enumerated` and a converter can't both apply to the same attribute.
