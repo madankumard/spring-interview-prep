@@ -205,7 +205,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **8.** Owning side, mappedBy, bidirectional helper methods; @ManyToMany vs join entity
 - [x] **9.** Cascade types vs orphanRemoval
 - [x] **10.** List vs Set for to-many; MultipleBagFetchException
-- [ ] **11.** equals()/hashCode() for entities
+- [x] **11.** equals()/hashCode() for entities
 - [ ] **12.** @Embeddable, inheritance strategies, enum mapping (STRING vs ORDINAL), AttributeConverter, composite keys (@EmbeddedId)
 
 **Fetching & performance**

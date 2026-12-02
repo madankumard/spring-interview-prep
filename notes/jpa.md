@@ -705,3 +705,88 @@ private List<OrderNote> notes = new ArrayList<>();
 - **Batch fetching** with `hibernate.default_batch_fetch_size` (or `@BatchSize`) loads each lazy collection for many parents in one `IN (...)` query. This scales well for lists of orders.
 
 - An **`@EntityGraph`** with two bag attributes hits the same exception, because it generates the same joins. Covered in the N+1 question (JPA 15).
+
+## JPA 11 — equals()/hashCode() for entities
+
+**Answer:**
+- Inside **one persistence context**, the default `Object` equality already works. Hibernate guarantees **one Java instance per database row**, so `==` is enough. Problems start when I compare entities from **different persistence contexts** (detached ones), or put **new entities into a `HashSet`** before they're saved.
+
+- A good entity `equals()`/`hashCode()` must stay **consistent through every entity state**. The same object must be equal to itself, with the same hash, before persist, after persist, and after it's loaded again in another transaction.
+
+- My default choices:
+  - An **immutable business key** if one exists, such as a SKU.
+  - An **assigned UUID** set in the constructor.
+  - For generated ids, `equals()` on the id with a **constant `hashCode()`**.
+- I never use all fields or Lombok `@Data`.
+
+**Key points:**
+- **When the default is fine**: if I only compare entities inside one transaction and use `List` collections, `Object.equals()` (identity) works. Overriding matters for **`Set` collections**, comparing **detached** entities, and entities that come from **different transactions**.
+
+- **The classic bug: a hash based on a generated id.** The id is `null` before persist and becomes `51` at flush, so the **hashCode changes** while the object sits inside a `HashSet`. After that, `contains()` and `remove()` can't find it, because they look in the wrong bucket.
+```java
+Set<OrderItem> set = new HashSet<>();
+set.add(item);            // hashCode computed with id = null
+entityManager.persist(item); entityManager.flush();  // id becomes 51
+set.contains(item);       // false, if hashCode() uses id
+```
+
+- **Recipe for generated ids**:
+  - `equals()` compares the id **only when it's not null**, so two new entities are never equal.
+  - `hashCode()` returns a **constant per class**, so it never changes.
+  - Use **`instanceof`** and **`getId()`**, not `getClass()` or the field directly, because Hibernate **proxies** are subclasses whose fields stay empty.
+```java
+@Override
+public boolean equals(Object o) {
+    if (this == o) return true;
+    if (!(o instanceof OrderItem other)) return false;
+    return id != null && id.equals(other.getId());
+}
+
+@Override
+public int hashCode() {
+    return OrderItem.class.hashCode();
+}
+```
+
+- **Assigned UUID makes it easy**: if the id is created in the constructor (`this.id = UUID.randomUUID()`), it **never changes**. Both `equals()` and `hashCode()` can simply use it, like `ProductReview` does.
+```java
+@Override
+public boolean equals(Object o) {
+    return this == o || (o instanceof ProductReview other && id.equals(other.getId()));
+}
+
+@Override
+public int hashCode() {
+    return id.hashCode();
+}
+```
+
+- **Business key**: an **immutable, unique** natural value such as a product SKU, an ISBN or a username is the most meaningful key. It must really never change, and it should have a **unique constraint** in the database.
+
+- **Never use all fields or Lombok `@Data`/`@EqualsAndHashCode` on entities.** Mutable fields change the hash, lazy associations trigger **extra queries** or a `LazyInitializationException`, and bidirectional links cause a **`StackOverflowError`** (order → items → order). The same applies to Lombok's `@ToString`.
+
+**Follow-ups:**
+
+### Q: Doesn't a constant hashCode() make HashSet slow?
+- Yes, in theory: every entity of that class lands in the **same bucket**, so lookups become a linear scan. In practice, entity collections belong to one parent and are small, like an order's items, so it doesn't matter.
+
+- I wouldn't put thousands of entities into one `HashSet`. For large data, I work with ids or query the database instead.
+
+---
+
+### Q: Why use instanceof and getId() instead of getClass() and the id field?
+- A lazy reference like `getReferenceById()` returns a **Hibernate proxy**, a generated **subclass** of the entity. `getClass()` would return the proxy class, so a real entity and its proxy would never be equal.
+
+- The proxy's own fields are empty, and only **method calls** go to the real data. So I compare with `other.getId()`, not `other.id`.
+
+---
+
+### Q: Why not use the generated id in hashCode() if I handle null?
+- Because the hash still **changes** once the id is assigned (null → 51), which breaks any hash-based collection that already holds the object. The id is fine for `equals()`, but `hashCode()` must stay the same through the entity's whole life.
+
+---
+
+### Q: Can I use Java records as entities?
+- No. JPA entities need a **no-arg constructor**, **mutable state** for dirty checking, and a **non-final class** for proxies. Records are final and immutable.
+
+- Records are perfect for **DTOs** and **projections**, like `OrderResponse`, and for `@Embeddable` values in newer Hibernate versions.
