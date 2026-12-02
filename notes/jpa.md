@@ -633,3 +633,75 @@ order_id BIGINT NOT NULL REFERENCES orders (id) ON DELETE CASCADE
 - **JPA cascade** runs entity callbacks and keeps the persistence context consistent, but it loads and deletes children **one by one**. **`ON DELETE CASCADE`** is a single fast database operation that also protects against deletes from other tools, but Hibernate doesn't know about it, so already loaded children can become stale in memory.
 
 - For small owned collections like order items, JPA cascade is fine. For huge ones, or bulk deletes, the database rule wins.
+
+## JPA 10 — List vs Set for to-many; MultipleBagFetchException
+
+**Answer:**
+- In Hibernate, a `List` mapped without `@OrderColumn` is a **bag**: an unordered collection that allows duplicates. A `Set` allows no duplicates. For a normal `@OneToMany(mappedBy = ...)` both work fine, and the difference only shows up in a few specific situations.
+
+- The best known one is **`MultipleBagFetchException`**. If I `join fetch` **two bags in one query**, for example an order's items and its notes, Hibernate refuses. The joined result is a **Cartesian product**, and for a bag it can't tell real duplicates from duplicates caused by the join.
+
+- My default is to keep `List` and **fetch one collection per query**, running two queries in the same transaction. Switching to `Set` makes the exception go away, but it only hides the Cartesian product, which still grows as rows × rows.
+
+**Key points:**
+- **Bag vs list vs set**:
+  - A plain `List` is a **bag**.
+  - A `List` with **`@OrderColumn`** is a real indexed list, with a position column in the table.
+  - A `Set` is a set.
+  - Most entity collections are bags, and that's fine.
+```java
+@OneToMany(mappedBy = "order")
+private List<OrderItem> items = new ArrayList<>();   // bag
+
+@OneToMany(mappedBy = "order")
+private Set<OrderNote> notes = new LinkedHashSet<>(); // set
+```
+
+- **Why two bags can't be fetched together**: joining an order to 3 items and 2 notes returns **3 × 2 = 6 rows**. Each item appears twice and each note three times. A bag allows duplicates, so Hibernate can't know whether "item 1, item 1" is real data or a join artifact. It throws instead of returning wrong data.
+```
+order 1 ─┬─ item A ─┬─ note X      6 rows for 1 order:
+         │          └─ note Y      A-X, A-Y, B-X, B-Y, C-X, C-Y
+         ├─ item B ─┬─ note X
+         │          └─ note Y
+         └─ item C ─┬─ note X
+                    └─ note Y
+```
+
+- **The right fix is one collection per query.** Inside one transaction, the second query returns the **same Order instance** from the persistence context and fills in the other collection. That's 2 small queries instead of one huge joined result.
+```java
+@Query("select o from Order o left join fetch o.items where o.id = :id")
+Optional<Order> findWithItems(Long id);
+
+@Query("select o from Order o left join fetch o.notes where o.id = :id")
+Optional<Order> findWithNotes(Long id);
+```
+
+- **Changing to `Set` is the tempting fix, but often wrong.** The query runs, but it still returns the full Cartesian product (rows grow as items × notes), which gets slow with real data. A `Set` also depends on **`equals()`/`hashCode()`** (JPA 11).
+
+- **For `@ManyToMany` and `@ElementCollection`, prefer `Set`.** Removing one element from a **bag** there makes Hibernate **delete every row** in the join table for that owner and reinsert the rest, because a bag has no identity per row. A `Set` deletes just the one row.
+
+- **What changed in Hibernate 6+**: results from a `join fetch` are **deduplicated automatically**, so the old `select distinct o ...` trick is no longer needed to avoid duplicate parents. The bag rule itself is unchanged.
+
+**Follow-ups:**
+
+### Q: Why does switching to Set make the exception go away, and why is it still a problem?
+- A `Set` can't hold duplicates, so Hibernate can safely **collapse the repeated rows** and the exception disappears. The database still sends back items × notes rows, though, so with 50 items and 20 notes one order becomes **1,000 rows**.
+
+- Splitting into separate queries, or batch fetching, avoids the multiplication completely.
+
+---
+
+### Q: How do I keep a to-many collection ordered?
+- **`@OrderBy("createdAt DESC")`** adds an `ORDER BY` when the collection is loaded, which works with bags and with a `LinkedHashSet`. **`@OrderColumn`** stores the position in an extra column, which is only worth it when users can **reorder** items by hand.
+```java
+@OneToMany(mappedBy = "order")
+@OrderBy("createdAt DESC")
+private List<OrderNote> notes = new ArrayList<>();
+```
+
+---
+
+### Q: What are the other ways to load several collections without MultipleBagFetchException?
+- **Batch fetching** with `hibernate.default_batch_fetch_size` (or `@BatchSize`) loads each lazy collection for many parents in one `IN (...)` query. This scales well for lists of orders.
+
+- An **`@EntityGraph`** with two bag attributes hits the same exception, because it generates the same joins. Covered in the N+1 question (JPA 15).

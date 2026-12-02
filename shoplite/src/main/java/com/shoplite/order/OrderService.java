@@ -56,8 +56,25 @@ public class OrderService {
         return orderRepository.findById(id).map(OrderResponse::from);
     }
 
+    public Optional<OrderDetailsResponse> findOrderDetails(Long id) {
+        return orderRepository.findWithItemsById(id)
+                .flatMap(order -> orderRepository.findWithNotesById(id))
+                .map(OrderDetailsResponse::from);
+    }
+
     @Transactional
-    public Optional<OrderResponse> removeItem(Long orderId, Long itemId){
+    public Optional<OrderDetailsResponse> addNote(Long orderId, AddOrderNoteRequest request) {
+        return orderRepository.findById(orderId)
+                .map(order -> {
+                    order.addNote(new OrderNote(request.text()));
+                    orderRepository.flush();
+                    log.info("Added note to order {}", orderId);
+                    return OrderDetailsResponse.from(order);
+                });
+    }
+
+    @Transactional
+    public Optional<OrderResponse> removeItem(Long orderId, Long itemId) {
         return orderRepository.findById(orderId)
                 .flatMap(order -> order.getItems().stream()
                         .filter(item -> item.getId().equals(itemId))
@@ -70,12 +87,13 @@ public class OrderService {
     }
 
     @Transactional
-    public boolean deleteOrder(Long orderId){
-        return orderRepository.findById(orderId)
+    public boolean deleteOrder(Long id) {
+        return orderRepository.findById(id)
                 .map(order -> {
                     orderRepository.delete(order);
-                    log.info("Deleted order {} with {} items", orderId, order.getItems().size());
+                    log.info("Deleted order {} with {} items", id, order.getItems().size());
                     return true;
-                }).orElse(false);
+                })
+                .orElse(false);
     }
 }

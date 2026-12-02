@@ -35,6 +35,21 @@ public class OrderController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @GetMapping("/{id}/details")
+    public ResponseEntity<OrderDetailsResponse> details(@PathVariable Long id) {
+        return orderService.findOrderDetails(id)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @PostMapping(path = "/{id}/notes", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<OrderDetailsResponse> addNote(@PathVariable Long id,
+                                                        @Valid @RequestBody AddOrderNoteRequest request) {
+        return orderService.addNote(id, request)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
+    }
+
     @DeleteMapping("/{orderId}/items/{itemId}")
     public ResponseEntity<OrderResponse> removeItem(@PathVariable Long orderId, @PathVariable Long itemId) {
         return orderService.removeItem(orderId, itemId)
@@ -45,7 +60,7 @@ public class OrderController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         return orderService.deleteOrder(id)
-                ?  ResponseEntity.noContent().build()
+                ? ResponseEntity.noContent().build()
                 : ResponseEntity.notFound().build();
     }
 }
