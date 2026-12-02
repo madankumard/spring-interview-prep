@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -33,6 +34,11 @@ public class OrderController {
         return orderService.findOrder(id)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping(params = "customerEmail")
+    public List<OrderResponse> history(@RequestParam String customerEmail) {
+        return orderService.findOrderHistory(customerEmail);
     }
 
     @GetMapping("/{id}/details")

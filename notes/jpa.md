@@ -968,3 +968,74 @@ List<OrderItem> findWithOrderByProductId(Long productId);
 
 ### Q: Can I make a single query load a LAZY association eagerly?
 - Yes. That's exactly what **`join fetch`**, **`@EntityGraph(attributePaths = "order")`** and **fetch profiles** are for. The opposite is impossible: you **can't make an EAGER mapping lazy** in one query, which is why LAZY is the safe default.
+
+## JPA 14 — LazyInitializationException and open-in-view (OSIV) — right fixes vs anti-patterns
+
+**Answer:**
+- A **`LazyInitializationException`** happens when code touches a **LAZY association that was never loaded** after its **persistence context has closed**. The entity is detached, so Hibernate has no session left to run the select. A typical example is a controller or Jackson calling `order.getItems()` after the service transaction has finished.
+
+- **Open Session in View (OSIV)** keeps the persistence context open for the **whole HTTP request**, including view rendering and JSON serialization, so lazy loading "just works" in the controller. Spring Boot enables it **by default** (`spring.jpa.open-in-view=true`) and logs a warning about it at startup.
+
+- The right fix is to **load exactly what the use case needs inside the service transaction**, using `join fetch`, an entity graph or a DTO projection, and to **map to DTOs there**. I set `open-in-view: false` and treat the exception as a signal that a query is missing a fetch.
+
+**Key points:**
+- **Why the exception happens**: the transaction and the persistence context end when the `@Transactional` service method returns. Any LAZY proxy or collection that wasn't touched by then stays **uninitialized forever** for that entity instance.
+```
+failed to lazily initialize a collection of role:
+com.shoplite.order.Order.items: could not initialize proxy - no Session
+```
+
+- **Right fix 1: fetch in the query.** Use `join fetch` or `@EntityGraph` in the repository method for that use case, so one query loads the order, its items and their products together.
+```java
+@Query("select o from Order o left join fetch o.items i left join fetch i.product " +
+       "where o.customerEmail = :email order by o.placedAt desc")
+List<Order> findWithItemsByCustomerEmail(String email);
+```
+
+- **Right fix 2: map to DTOs inside the transaction.** The service returns `OrderResponse` records, never entities, so the controller and Jackson **never see a lazy proxy**. A **DTO projection** query (`select new ...`) is even better for read-only screens, because it skips entities completely (JPA 16).
+```java
+public List<OrderResponse> findOrderHistory(String email) {   // class is @Transactional(readOnly = true)
+    return orderRepository.findWithItemsByCustomerEmail(email).stream()
+            .map(OrderResponse::from)
+            .toList();
+}
+```
+
+- **Why OSIV is an anti-pattern**:
+  - It holds a **database connection for the entire request**, including slow serialization and remote calls, which can exhaust the HikariCP pool under load.
+  - It **hides N+1 queries** by letting lazy loads fire silently from the web layer.
+  - Those loads run **outside any transaction**, in auto-commit mode.
+
+- **Other anti-patterns**:
+  - **Switching to EAGER** fixes one screen and slows every other query.
+  - **`hibernate.enable_lazy_load_no_trans=true`** opens a new connection and session for **every lazy load**.
+  - **Calling getters just to initialize** things (`order.getItems().size()`) hides the problem.
+  - **Returning entities from controllers** couples the JSON shape to the mapping.
+
+- **OSIV and `@Transactional` are different things**: with OSIV, the **persistence context** stays open after the service returns, but the **transaction** has already committed. Lazy loads in the controller still work, while changes made there are **not flushed**.
+
+**Follow-ups:**
+
+### Q: Why does Spring Boot enable open-in-view by default if it's an anti-pattern?
+- For **convenience and backward compatibility**: it makes simple apps and server-rendered views work without thinking about fetching. That's why Boot logs a **WARN** at startup when you haven't set the property yourself, telling you to decide explicitly.
+
+- For REST APIs, I set `spring.jpa.open-in-view: false`.
+
+---
+
+### Q: Is Hibernate.initialize() a valid fix?
+- It's acceptable **inside the service transaction** when a use case conditionally needs an association. It's still an **extra select per entity**, though, so for lists it creates N+1.
+
+- A `join fetch` or entity graph that loads everything in one query is usually better.
+
+---
+
+### Q: What happens to the exception if I just add @Transactional to the controller?
+- It disappears, because the persistence context now lives as long as the controller method. But it's the same problem as OSIV on a smaller scale: **transaction boundaries leak into the web layer**, connections are held longer, and N+1 queries stay hidden.
+
+- Transactions belong on **services**, and fetching belongs in **queries**.
+
+---
+
+### Q: How do you detect lazy-loading problems early?
+- Run with **`open-in-view: false`**, so missing fetches fail fast in tests instead of silently running extra queries. Watch the **SQL log** or **`generate_statistics`** for the number of queries per request, or use tools that assert query counts in tests.

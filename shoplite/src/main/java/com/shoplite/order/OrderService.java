@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -56,6 +57,12 @@ public class OrderService {
 
     public Optional<OrderResponse> findOrder(Long id) {
         return orderRepository.findById(id).map(OrderResponse::from);
+    }
+
+    public List<OrderResponse> findOrderHistory(String customerEmail) {
+        return orderRepository.findWithItemsByCustomerEmail(customerEmail).stream()
+                .map(OrderResponse::from)
+                .toList();
     }
 
     public Optional<OrderDetailsResponse> findOrderDetails(Long id) {
