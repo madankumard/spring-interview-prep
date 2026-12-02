@@ -206,10 +206,10 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **9.** Cascade types vs orphanRemoval
 - [x] **10.** List vs Set for to-many; MultipleBagFetchException
 - [x] **11.** equals()/hashCode() for entities
-- [ ] **12.** @Embeddable, inheritance strategies, enum mapping (STRING vs ORDINAL), AttributeConverter, composite keys (@EmbeddedId)
+- [x] **12.** @Embeddable, inheritance strategies, enum mapping (STRING vs ORDINAL), AttributeConverter, composite keys (@EmbeddedId)
 
 **Fetching & performance**
-- [ ] ⭐ **13.** LAZY vs EAGER; why ManyToOne should be lazy
+- [x] ⭐ **13.** LAZY vs EAGER; why ManyToOne should be lazy
 - [ ] ⭐ **14.** LazyInitializationException and open-in-view (OSIV) — right fixes vs anti-patterns
 - [ ] ⭐ **15.** N+1 problem — JOIN FETCH, @EntityGraph, batch size
 - [ ] **16.** Projections — interface, DTO, record

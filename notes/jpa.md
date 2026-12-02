@@ -900,3 +900,71 @@ public class WishlistItem {
 - **STRING** is enough when the constant names are stable and readable. A **converter** is better when the database must store **fixed codes** shared with other systems, or when I want to rename Java constants without a data migration.
 
 - Note that `@Enumerated` and a converter can't both apply to the same attribute.
+
+## JPA 13 — LAZY vs EAGER; why ManyToOne should be lazy
+
+**Answer:**
+- The **fetch type** decides **when** an association is loaded:
+  - **EAGER** loads it right away together with the owning entity.
+  - **LAZY** gives back a **proxy** or an uninitialized collection, and loads the data only on first access, which needs an **open persistence context**.
+
+- The JPA defaults are inconsistent. **`@ManyToOne` and `@OneToOne` are EAGER** by default, while `@OneToMany` and `@ManyToMany` are LAZY. The common advice is to make **every association LAZY** and fetch what each use case needs explicitly with `join fetch` or an entity graph.
+
+- EAGER is dangerous because it's **global and can't be turned off per query**. Every query for an entity also loads its EAGER associations, even when nobody uses them. With JPQL queries it even causes **N+1 selects**: one extra select per distinct parent.
+
+**Key points:**
+- **How LAZY works**: for a `@ManyToOne(fetch = LAZY)`, Hibernate puts a **proxy** (a generated subclass that holds only the id) in the field. The first call to a real getter, like `getCustomerEmail()`, runs the select. Calling **`getId()` on the proxy is free**, because the id is already known from the foreign key column.
+```java
+@ManyToOne(fetch = FetchType.LAZY, optional = false)
+@JoinColumn(name = "order_id", nullable = false)
+private Order order;
+
+item.getOrder().getId();            // no SQL, the FK value is enough
+item.getOrder().getCustomerEmail(); // SELECT ... FROM orders WHERE id = ?
+```
+
+- **EAGER behaves differently depending on how you load**:
+  - With `findById()`/`em.find()`, Hibernate adds a **join** to the same query.
+  - With **JPQL or derived queries**, Hibernate first runs your query, then a **separate select for each distinct parent** to satisfy EAGER. That's the **N+1 problem**, created by the mapping itself.
+```
+findTop20ByProductIdOrderByIdDesc(1)  with  order = EAGER
+
+select ... from order_items where product_id = ?   -- 1 query, 20 items
+select ... from orders where id = ?                -- +1 per distinct order
+select ... from orders where id = ?
+...
+```
+
+- **Why `@ManyToOne` should be LAZY**: it's EAGER by default, and every item → order → customer → ... chain of to-one links gets loaded on every query. A list screen that only needs item quantities ends up pulling half the database. **LAZY plus explicit fetching** means each use case loads exactly what it needs.
+
+- **Fetch per use case, not per mapping**: keep the mapping LAZY, and when a screen needs the association, use **`join fetch`** or **`@EntityGraph`** in that one repository method. This is covered in detail under N+1 (JPA 15).
+```java
+@Query("select i from OrderItem i join fetch i.order where i.product.id = :productId")
+List<OrderItem> findWithOrderByProductId(Long productId);
+```
+
+- **The cost of LAZY**: touching an uninitialized proxy after the transaction is closed throws **`LazyInitializationException`**. The fix is to fetch what you need **inside the service transaction** and map to DTOs there, **not** to switch to EAGER or enable open-in-view (JPA 14).
+
+- **The `@OneToOne` caveat**: on the **inverse side** (`mappedBy`), LAZY often doesn't work. Hibernate must query to find out whether the related row exists, so it can decide between null and a proxy. The usual fix is to map only the owning side, or to share the primary key with **`@MapsId`**.
+
+**Follow-ups:**
+
+### Q: If EAGER is bad, why is it the default for @ManyToOne?
+- It's a **historical JPA 1.0 decision**, kept for backward compatibility. Hibernate's own documentation recommends overriding it and making every to-one association **LAZY**.
+
+---
+
+### Q: Does EAGER solve the N+1 problem?
+- No, it often **causes** it. With JPQL, EAGER associations are loaded by **extra selects after the query**, one per distinct parent. The real fixes are **`join fetch`**, **entity graphs**, or **batch fetching**, applied in the queries that need the data.
+
+---
+
+### Q: What is a Hibernate proxy, and when is it initialized?
+- A proxy is a runtime **subclass** of the entity that holds only the **id**, and it loads the real row on the first call to any non-id method. That's why entity classes and their methods must not be **final**.
+
+- `Hibernate.isInitialized(entity)` tells you whether it's loaded yet, and `Hibernate.initialize(entity)` forces the load inside a transaction.
+
+---
+
+### Q: Can I make a single query load a LAZY association eagerly?
+- Yes. That's exactly what **`join fetch`**, **`@EntityGraph(attributePaths = "order")`** and **fetch profiles** are for. The opposite is impossible: you **can't make an EAGER mapping lazy** in one query, which is why LAZY is the safe default.
