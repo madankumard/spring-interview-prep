@@ -1039,3 +1039,90 @@ public List<OrderResponse> findOrderHistory(String email) {   // class is @Trans
 
 ### Q: How do you detect lazy-loading problems early?
 - Run with **`open-in-view: false`**, so missing fetches fail fast in tests instead of silently running extra queries. Watch the **SQL log** or **`generate_statistics`** for the number of queries per request, or use tools that assert query counts in tests.
+
+## JPA 15 — N+1 problem — JOIN FETCH, @EntityGraph, batch size
+
+**Answer:**
+- The **N+1 problem** means running **1 query** to load N parents, then **N more queries** to load a lazy association for each of them. For example, loading 20 orders and then running one `select ... from order_items` per order as the code touches `order.getItems()`. It's invisible in the code, quick with test data, and slow in production.
+
+- There are three main fixes:
+  - **`JOIN FETCH`** in a JPQL query loads the association in the **same SQL query**.
+  - **`@EntityGraph`** does the same thing **declaratively** on a repository method.
+  - **Batch fetching** (`hibernate.default_batch_fetch_size`) keeps lazy loading but loads the association for many parents at once with **one `IN (...)` query**, which turns N+1 into **1 + 1**.
+
+- My rule:
+  - For a **single entity** or a **non-paged list**, use join fetch or an entity graph.
+  - For **paged lists of parents with collections**, use batch fetching. Before Hibernate 7, a collection fetch join on a paged query forced **in-memory pagination**.
+  - Turn on batch fetching globally as a safety net.
+
+**Key points:**
+- **How to spot it**: the SQL log shows the same select repeated with a different id each time (`select ... from order_items where order_id=?` over and over). `generate_statistics` reports a high **query count per request**. EAGER mappings with JPQL cause N+1 too (JPA 13).
+```
+select ... from orders ... limit 5                       -- 1
+select ... from order_items where order_id=?  (x5)      -- N
+select ... from products where id=?           (x M)     -- even more
+```
+
+- **JOIN FETCH**: one query with joins, and the association arrives already initialized. Fetching a collection **duplicates parent rows** in SQL (one per child), and Hibernate 6+ **deduplicates the entities automatically**.
+```java
+@Query("select o from Order o left join fetch o.items i left join fetch i.product where o.id = :id")
+Optional<Order> findWithItemsById(Long id);
+```
+
+- **`@EntityGraph`**: the same join fetch, declared with **attribute paths**, so a derived query or `findById` can be reused without writing JPQL. Nested paths like `items.product` work too.
+```java
+@EntityGraph(attributePaths = {"items", "items.product"})
+Optional<Order> findWithItemsById(Long id);
+```
+
+- **Batch fetching**: with `default_batch_fetch_size: 50`, the first time any order's `items` is touched, Hibernate loads items for **up to 50 orders in one query** (`where order_id = any (?)` or `in (...)`). The same happens for products. You can also set it per association with `@BatchSize(size = 50)`.
+```yaml
+spring:
+  jpa:
+    properties:
+      hibernate:
+        default_batch_fetch_size: 50
+```
+
+- **Pagination plus a collection fetch (what changed in Hibernate 7)**: a plain `LIMIT` on a query that join-fetches `o.items` would cut through the **multiplied rows**, because there is one row per item, not per order.
+  - **Hibernate 5/6** therefore loaded **all matching rows** and paginated **in memory**, logging `HHH90003004: firstResult/maxResults specified with collection fetch; applying in memory`. That's the classic interview answer.
+  - **Hibernate 7** instead pages the parents in a **subquery** (`from (select ... from orders ... offset ? fetch first ? rows only) o1_0 left join order_items ...`), so the limit applies to orders, and the children are joined afterwards.
+```sql
+select o.*, i.*, p.*
+from (select ... from orders order by placed_at desc offset ? rows fetch first ? rows only) o
+left join order_items i on o.id = i.order_id
+left join products p on p.id = i.product_id
+```
+  - On older versions, the fixes are to page the parents and let **batch fetching** load the children, or to page the **ids** first and then join fetch by `id in (:ids)`.
+  - Batch fetching is still a good default, because it keeps the page query small and also works for nested collections.
+
+- **Other options**:
+  - **DTO projections**, covered in JPA 16, select exactly the needed columns in one query.
+  - **`@Fetch(FetchMode.SUBSELECT)`** loads all children with a subquery that repeats the original query.
+  - **To-one fetch joins** are always safe with pagination, because they don't multiply rows.
+
+**Follow-ups:**
+
+### Q: JOIN FETCH vs @EntityGraph — which one?
+- They produce the **same SQL join**. `@EntityGraph` is handy on **derived queries** and `findById`, and it keeps the query text clean. `JOIN FETCH` is better when the query already has custom JPQL with conditions or aliases.
+
+- With entity graphs, a **fetch graph** treats everything not listed as lazy, while a **load graph** keeps the mapping defaults for unlisted attributes. Spring Data uses a fetch graph by default.
+
+---
+
+### Q: Why can't I just JOIN FETCH everything?
+- Fetching **two bags** at once throws `MultipleBagFetchException`, and fetching two collections as Sets creates a **Cartesian product** of rows (JPA 10). Before Hibernate 7, collection fetches also **broke pagination** (in-memory paging).
+
+- Join fetch is great for one or two associations of a single parent. For wide object graphs, use batch fetching, separate queries or projections.
+
+---
+
+### Q: What is a good value for default_batch_fetch_size?
+- A value between **10 and 100** is common, and I usually use 50 to match the page sizes. Hibernate sends the ids as one array or IN list, so a larger value means fewer round trips with bigger parameter lists.
+
+- Because it's global, it quietly removes most N+1 cases even in code nobody optimized.
+
+---
+
+### Q: How do you prevent N+1 from coming back?
+- Keep **`open-in-view: false`** and every association **LAZY**, and use fetch strategies per use case. Then add tests that **assert the query count** for important endpoints, using Hibernate `Statistics` or a datasource proxy library, so a regression fails the build.

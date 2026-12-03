@@ -1,6 +1,10 @@
 package com.shoplite.order;
 
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.data.web.PagedModel;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -39,6 +43,11 @@ public class OrderController {
     @GetMapping(params = "customerEmail")
     public List<OrderResponse> history(@RequestParam String customerEmail) {
         return orderService.findOrderHistory(customerEmail);
+    }
+
+    @GetMapping
+    public PagedModel<OrderResponse> recent(@PageableDefault(size = 20, sort = "placedAt", direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(orderService.findRecentOrders(pageable));
     }
 
     @GetMapping("/{id}/details")

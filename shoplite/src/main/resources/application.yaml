@@ -19,6 +19,7 @@ spring:
           batch_size: 50
         order_inserts: true
         generate_statistics: false
+        default_batch_fetch_size: 50
   mvc:
     apiversion:
       use:

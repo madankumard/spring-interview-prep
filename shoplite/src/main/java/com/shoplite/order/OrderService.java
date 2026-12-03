@@ -9,6 +9,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,7 +58,11 @@ public class OrderService {
     }
 
     public Optional<OrderResponse> findOrder(Long id) {
-        return orderRepository.findById(id).map(OrderResponse::from);
+        return orderRepository.findWithItemsById(id).map(OrderResponse::from);
+    }
+
+    public Page<OrderResponse> findRecentOrders(Pageable pageable) {
+        return orderRepository.findAll(pageable).map(OrderResponse::from);
     }
 
     public List<OrderResponse> findOrderHistory(String customerEmail) {

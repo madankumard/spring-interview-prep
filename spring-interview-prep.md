@@ -211,7 +211,7 @@ You don't need to do them separately — answering the questions in order covers
 **Fetching & performance**
 - [x] ⭐ **13.** LAZY vs EAGER; why ManyToOne should be lazy
 - [x] ⭐ **14.** LazyInitializationException and open-in-view (OSIV) — right fixes vs anti-patterns
-- [ ] ⭐ **15.** N+1 problem — JOIN FETCH, @EntityGraph, batch size
+- [x] ⭐ **15.** N+1 problem — JOIN FETCH, @EntityGraph, batch size
 - [ ] **16.** Projections — interface, DTO, record
 - [ ] **17.** Efficient batch inserts/updates
 - [ ] **18.** L1 vs L2 cache, query cache
