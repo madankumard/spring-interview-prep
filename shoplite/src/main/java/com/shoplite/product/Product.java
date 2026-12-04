@@ -1,14 +1,12 @@
 package com.shoplite.product;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.DynamicUpdate;
 
 import java.math.BigDecimal;
 
 @Entity
 @Table(name = "products")
 @EntityListeners(ProductLifecycleListener.class)
-@DynamicUpdate
 public class Product {
 
     @Id

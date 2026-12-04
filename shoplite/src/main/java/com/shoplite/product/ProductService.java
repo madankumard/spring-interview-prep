@@ -2,15 +2,16 @@ package com.shoplite.product;
 
 import com.shoplite.pricing.ConvertedAmount;
 import com.shoplite.pricing.CurrencyConversionService;
+import jakarta.validation.constraints.Max;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
@@ -95,17 +96,37 @@ public class ProductService {
 
     @Transactional
     public List<Product> updatePrices(List<PriceChange> changes) {
-        List<Product> repriced = changes.stream()
-                .map(change -> {
-                    Product product = getProduct(change.productId());
-                    product.changePrice(change.price());
-                    return product;
-                }).distinct()
-                .toList();
+        Set<Long> ids = changes.stream()
+                .map(PriceChange::productId)
+                .collect(Collectors.toSet());
+        Map<Long, Product> productsById = productRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(Product::getId, Function.identity()));
+
+        for(PriceChange change : changes) {
+            Product product = productsById.get(change.productId());
+            if (product == null) {
+                throw new ProductNotFoundException(change.productId());
+            }
+            product.changePrice(change.price());
+        }
+
         productRepository.flush();
         ProductCatalogStats stats = productStatsQuery.catalogStats();
-        log.info("Repriced {} products, catalog average price now {}", repriced.size(), stats.averagePrice());
-        return repriced;
+        log.info("Repriced {} products, catalog average price now {}", productsById.size(), stats.averagePrice());
+        return changes.stream()
+                .map(change -> productsById.get(change.productId()))
+                .distinct()
+                .toList();
+    }
+
+    @Transactional
+    public PriceAdjustmentResponse adjustPrice(PriceAdjustmentRequest request) {
+        BigDecimal factor = BigDecimal.ONE.add(request.percent().movePointLeft(2));
+        int updated = productRepository.adjustPrices(request.nameContains(), factor);
+        ProductCatalogStats stats = productStatsQuery.catalogStats();
+        log.info("Adjusted {} prices by {}%, catalog average price now {}",
+                updated, request.percent(), stats.averagePrice());
+        return new PriceAdjustmentResponse(updated, stats.averagePrice());
     }
 
     @Transactional

@@ -1202,3 +1202,88 @@ repo.findByCustomerEmail(email, OrderSummaryView.class);
 - Yes. A projection method can take a `Pageable` and return `Page<ProductLookup>`, and Spring Data runs a separate **count query**. For aggregate queries with `group by`, I usually give an explicit `countQuery`.
 
 - With **native queries**, interface projections work by **matching column aliases** to getter names, such as `select p.name as name`. That makes them a handy way to read native results without `Object[]`.
+
+## JPA 17 — Efficient batch inserts/updates
+
+**Answer:**
+- **JDBC batching** sends many statements of the **same SQL** to the database in one round trip instead of one by one. Hibernate does it only when **`hibernate.jdbc.batch_size`** is set, because batching is **off by default**.
+
+- Batching has two requirements. Ids must come from a **SEQUENCE** with a pooled `allocationSize`, because **IDENTITY** forces an immediate insert per row. And **`order_inserts` / `order_updates`** should be on, so Hibernate groups statements of the same type together. On PostgreSQL, the driver flag **`reWriteBatchedInserts=true`** additionally turns a batch into multi-row inserts.
+
+- For mass changes, I don't load entities at all. A **bulk JPQL `update`/`delete`** with `@Modifying` runs **one statement** for thousands of rows, but it bypasses the persistence context, so I clear it afterwards. For very large imports, I persist in **chunks** with `flush()` and `clear()` so memory stays flat.
+
+**Key points:**
+- **Configuration**: the batch size usually matches the sequence `allocationSize`, typically 30–100. `order_updates` groups updates by entity type the same way `order_inserts` groups inserts.
+```yaml
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/shoplite?reWriteBatchedInserts=true
+  jpa:
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+```
+
+- **IDENTITY silently disables insert batching**: Hibernate must run the insert immediately to learn the id the database generated. With **SEQUENCE + `allocationSize = 50`**, Hibernate reserves 50 ids with one `nextval` call and can delay and batch the inserts.
+
+- **Batched updates through dirty checking**: load all rows in **one query** with `findAllById`, change them, and Hibernate flushes the updates as one batch. Loading them one by one with `findById` in a loop adds a SELECT per row.
+```java
+Map<Long, Product> byId = productRepository.findAllById(ids).stream()
+        .collect(Collectors.toMap(Product::getId, Function.identity()));
+changes.forEach(c -> byId.get(c.productId()).changePrice(c.price()));
+// flush: update products set price=? where id=?  x N, sent as 1 JDBC batch
+```
+
+- **`@DynamicUpdate` disables update batching**: it builds the UPDATE at flush time with only the changed columns. In Hibernate 6 and 7, these dynamic statements are **never batched**, even when every row changes the same column, so 30 changed products mean 30 separate round trips. For entities that are updated in bulk, I leave `@DynamicUpdate` off: the default all-columns UPDATE is one fixed SQL string that batches well.
+```
+@DynamicUpdate:  update products set price=? where id=?            x30 -> 30 statements, 0 batches
+default:         update products set cost_price=?,name=?,price=?,stock_quantity=? where id=?
+                                                                   x30 -> 1 JDBC batch
+```
+
+- **Bulk JPQL update**: one SQL statement, no entities loaded, no dirty checking. It **skips** entity listeners, `@Version` increments and the second-level cache, and leaves loaded entities **stale**, which is what `clearAutomatically` fixes.
+```java
+@Modifying(flushAutomatically = true, clearAutomatically = true)
+@Query("update Product p set p.price = round(p.price * :factor, 2) " +
+       "where lower(p.name) like lower(concat('%', :name, '%'))")
+int adjustPrices(String name, BigDecimal factor);
+```
+
+- **Chunked imports**: every persisted entity stays in the persistence context until the transaction ends, so 100,000 rows means 100,000 managed objects plus snapshots. Flushing and clearing every `batch_size` rows keeps memory constant. For pure bulk loads with no entity logic, `JdbcClient` or PostgreSQL **`COPY`** is even faster.
+```java
+for (int i = 0; i < rows.size(); i++) {
+    entityManager.persist(toProduct(rows.get(i)));
+    if ((i + 1) % 50 == 0) { entityManager.flush(); entityManager.clear(); }
+}
+```
+
+**Follow-ups:**
+
+### Q: How do you verify that batching actually happens?
+- The `org.hibernate.SQL` log prints **every statement separately** even when they are batched, so it can't prove batching. Instead, set the **`org.hibernate.session.metrics`** logger to DEBUG and read the **Session Metrics** block that Hibernate prints at the end of each session, for example `executing 3 JDBC batches`. For tests, `hibernate.generate_statistics` exposes the same counts through the `Statistics` API.
+
+- To see the database side, turn on PostgreSQL statement logging. With `reWriteBatchedInserts`, each batch shows up as **one multi-row** `insert ... values (...),(...),...`.
+
+---
+
+### Q: Does saveAll() batch by itself?
+- No. `saveAll` just **calls `save` in a loop**. The batching comes entirely from the Hibernate configuration at flush time, so `saveAll` without `batch_size` still sends one statement per row.
+
+- A common trap is entities with **assigned ids**, such as UUIDs set in the constructor. `save()` sees a non-null id, assumes the entity exists and calls **`merge`**, which runs a **SELECT per row** first. The fix is to implement **`Persistable.isNew()`** or add a `@Version` field so Spring Data can tell new entities apart.
+
+---
+
+### Q: When do you use bulk JPQL updates instead of dirty checking?
+- I use **dirty checking** when each row needs its own value or business logic, such as different prices per product or domain rules in entity methods. Batching keeps it efficient up to thousands of rows.
+
+- I use a **bulk update** when the same rule applies to many rows, such as "raise prices by 10%" or "cancel stale orders". It runs one statement no matter the row count. The trade-off is that it skips listeners, auditing and optimistic locking.
+
+---
+
+### Q: Why set flushAutomatically and clearAutomatically on @Modifying?
+- **`flushAutomatically`** writes pending entity changes **before** the bulk statement runs, so the bulk update doesn't work on outdated rows and then get overwritten. **`clearAutomatically`** empties the persistence context **afterwards**, so later reads load fresh values instead of stale managed entities.
+
+- Without them, the same transaction can return the **old price** from the first-level cache even though the database already has the new one.

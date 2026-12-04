@@ -109,6 +109,11 @@ public class ProductController {
                 .toList();
     }
 
+    @PatchMapping(path = "/prices/adjust", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public PriceAdjustmentResponse adjustPrices(@Valid @RequestBody PriceAdjustmentRequest request) {
+        return productService.adjustPrice(request);
+    }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {
