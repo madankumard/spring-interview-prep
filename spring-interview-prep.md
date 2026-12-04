@@ -214,7 +214,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] ⭐ **15.** N+1 problem — JOIN FETCH, @EntityGraph, batch size
 - [x] **16.** Projections — interface, DTO, record
 - [x] **17.** Efficient batch inserts/updates
-- [ ] **18.** L1 vs L2 cache, query cache
+- [x] **18.** L1 vs L2 cache, query cache
 
 **Repositories**
 - [ ] **19.** Repository hierarchy (CrudRepository, ListCrudRepository, JpaRepository)

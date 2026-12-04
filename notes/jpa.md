@@ -1287,3 +1287,77 @@ for (int i = 0; i < rows.size(); i++) {
 - **`flushAutomatically`** writes pending entity changes **before** the bulk statement runs, so the bulk update doesn't work on outdated rows and then get overwritten. **`clearAutomatically`** empties the persistence context **afterwards**, so later reads load fresh values instead of stale managed entities.
 
 - Without them, the same transaction can return the **old price** from the first-level cache even though the database already has the new one.
+
+## JPA 18 — L1 vs L2 cache, query cache
+
+**Answer:**
+- The **first-level (L1) cache** is the **persistence context** itself. It belongs to one `EntityManager`, usually one transaction, and it's always on. Loading the same entity twice in a transaction returns the **same object** with only one SELECT, and the cache disappears when the transaction ends.
+
+- The **second-level (L2) cache** is **shared across all sessions** in the application. It's off by default, and it's enabled per entity with a cache provider such as **Caffeine or Ehcache via JCache**. It stores entity data by id, so a `findById` in a new transaction can skip the database. It suits **read-mostly** data like products or countries.
+
+- The **query cache** stores the **result ids or values of a query** for given parameters. It's only useful together with the L2 cache, for queries that run often on rarely changing tables. Hibernate **invalidates it whenever any of the involved tables change**, so on write-heavy tables it gives little benefit.
+
+**Key points:**
+- **L1 in action**: inside one transaction, `findById(1)` twice runs **one** SELECT and returns the identical instance. It also guarantees **repeatable reads** within the transaction, and it's what dirty checking works on. It's not shared, so a new request starts with an empty L1.
+
+- **Enabling L2**: add a JCache provider, turn the cache on, and mark the entities. With the default `ENABLE_SELECTIVE` shared-cache mode, only annotated entities are cached.
+```yaml
+spring.jpa.properties.hibernate:
+  cache:
+    use_second_level_cache: true
+    use_query_cache: true
+    region.factory_class: jcache
+  javax.cache.provider: com.github.benmanes.caffeine.jcache.spi.CaffeineCachingProvider
+```
+```java
+@Entity
+@Cacheable
+@Cache(usage = CacheConcurrencyStrategy.READ_WRITE)
+public class Product { ... }
+```
+
+- **Concurrency strategies**:
+  - **`READ_ONLY`** is for data that never changes, and updating such an entity throws.
+  - **`READ_WRITE`** uses soft locks so readers never see uncommitted data, and it's the usual default.
+  - **`NONSTRICT_READ_WRITE`** allows short stale windows.
+  - **`TRANSACTIONAL`** requires a JTA-aware cache.
+
+- **What L2 stores**: the cache holds **disassembled field values**, not entity objects. Each session gets its own new instance. **Collections** are cached separately (as id lists) only if the collection itself has `@Cache`, and the target entities must be cached too.
+
+- **Query cache**: enable it per query with a hint. On a hit, Hibernate gets the ids or values from the cache, and **entity results are then loaded from L2**. Without L2 on the entity, that means one SELECT per row.
+```java
+@QueryHints(@QueryHint(name = HibernateHints.HINT_CACHEABLE, value = "true"))
+List<ProductLookup> findTop10ByNameContainingIgnoreCaseOrderByName(String name);
+```
+
+- **Invalidation**: Hibernate keeps the entity cache correct for writes that **go through Hibernate**, including `save` and dirty checking. A **bulk JPQL update** evicts the whole region of that entity. Changes made **outside the application**, such as another service, a SQL script or a manual `UPDATE`, are invisible, and the cache serves **stale data** until the entry expires. So every region needs a sensible **TTL and size limit**.
+
+**Follow-ups:**
+
+### Q: When should you NOT use the second-level cache?
+- Skip it for data that is **written often**, for **large tables** that are rarely read twice, and for data that **other systems update directly** in the database. In those cases you pay for cache maintenance and risk stale reads without getting hits.
+
+- In a **cluster**, a local cache like Caffeine is per node, so one node's update doesn't evict the others. You need a distributed or invalidating cache (Hazelcast, Infinispan, Redis-based) or short TTLs.
+
+- In practice, **most production apps leave the L2 cache off**. They fix queries first, then cache DTOs at the service level with Spring's `@Cacheable` (Redis when there are several instances). L2 is turned on only for small, read-mostly **reference data** owned by the service, such as countries, currencies or categories.
+
+---
+
+### Q: Hibernate L2 cache vs Spring's @Cacheable — what's the difference?
+- The **Hibernate L2 cache** is transparent and works at the **entity level**. Every `findById`, lazy load or association fetch benefits, and Hibernate keeps it consistent on writes.
+
+- Spring's **`@Cacheable`** caches the **return value of a method**, such as a DTO or a computed result. It sits at the service level and works with any data source. You control eviction yourself with `@CacheEvict` and `@CachePut`. I use it for expensive computed results or remote calls, and Hibernate L2 for hot read-mostly entities.
+
+---
+
+### Q: Does the L1 cache cause problems?
+- In **long transactions or batch jobs**, every loaded entity stays in L1 until the end, which grows memory and slows down dirty checking. The fix is to `flush()` and `clear()` in chunks, or to use projections for read-only data.
+
+- It can also return **stale data within a transaction** after a bulk update or native SQL, because the managed entity isn't refreshed. That's why `@Modifying(clearAutomatically = true)` or `entityManager.refresh()` exists.
+
+---
+
+### Q: Why is the query cache often disabled in practice?
+- Any insert, update or delete on a table **invalidates every cached query** that uses it, through the update-timestamps region. On busy tables the hit rate is close to zero, and the cache only adds overhead.
+
+- It pays off only for **frequent, identical queries on rarely changing tables**, such as reference data lookups. Even then, many teams prefer caching the result at the service level with Spring's `@Cacheable`.
