@@ -217,8 +217,8 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **18.** L1 vs L2 cache, query cache
 
 **Repositories**
-- [ ] **19.** Repository hierarchy (CrudRepository, ListCrudRepository, JpaRepository)
-- [ ] **20.** Derived queries vs @Query (JPQL / native)
+- [x] **19.** Repository hierarchy (CrudRepository, ListCrudRepository, JpaRepository)
+- [x] **20.** Derived queries vs @Query (JPQL / native)
 - [ ] **21.** @Modifying and clearAutomatically
 - [ ] **22.** Specifications / Criteria API / Querydsl
 - [ ] **23.** Pagination & sorting — Pageable in the API (page/size/sort params), Page vs Slice vs keyset (scroll)
