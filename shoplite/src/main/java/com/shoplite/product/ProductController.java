@@ -1,6 +1,7 @@
 package com.shoplite.product;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import org.springframework.http.HttpStatus;
@@ -48,6 +49,11 @@ public class ProductController {
         return productService.searchProducts(name, maxPrice).stream()
                 .map(ProductResponse::from)
                 .toList();
+    }
+
+    @GetMapping("/lookup")
+    public List<ProductLookup> lookup(@RequestParam @NotBlank String name){
+        return productService.lookupProducts(name);
     }
 
     @GetMapping(path = "/{id}", version = "1")

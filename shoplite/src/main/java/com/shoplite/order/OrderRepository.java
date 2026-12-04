@@ -19,4 +19,13 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             "where o.customerEmail = :email order by o.placedAt desc")
     List<Order> findWithItemsByCustomerEmail(String email);
 
+    @Query("""
+            select new com.shoplite.order.OrderSummary(
+                o.id, o.placedAt, o.status, count(i), coalesce(sum(i.unitPrice * i.quantity), 0))
+            from Order o left join o.items i
+            where o.customerEmail = :email
+            group by o.id, o.placedAt, o.status
+            order by o.placedAt desc
+            """)
+    List<OrderSummary> findSummariesByCustomerEmail(String email);
 }

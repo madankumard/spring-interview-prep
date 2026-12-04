@@ -45,6 +45,10 @@ public class ProductService {
                 .toList();
     }
 
+    public List<ProductLookup> lookupProducts(String name) {
+        return productRepository.findTop10ByNameContainingIgnoreCaseOrderByName(name);
+    }
+
     public Product getProduct(Long id) {
         log.debug("Fetching product {}", id);
         return productRepository.findById(id)

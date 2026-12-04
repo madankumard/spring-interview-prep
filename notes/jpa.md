@@ -1126,3 +1126,79 @@ left join products p on p.id = i.product_id
 
 ### Q: How do you prevent N+1 from coming back?
 - Keep **`open-in-view: false`** and every association **LAZY**, and use fetch strategies per use case. Then add tests that **assert the query count** for important endpoints, using Hibernate `Statistics` or a datasource proxy library, so a regression fails the build.
+
+## JPA 16 — Projections — interface, DTO, record
+
+**Answer:**
+- A **projection** means reading only the columns a use case needs, rather than loading full managed entities. The result is **read-only data**, so there is no dirty checking, no persistence context overhead and no lazy-loading surprises.
+
+- Spring Data supports **interface projections**, where you declare getters and Spring returns a proxy, and **class-based DTO projections**, where results go into a class or **record** through its constructor. In custom JPQL, a DTO is built with a **constructor expression**, `select new com.x.Dto(...)`.
+
+- I use entities when I'm going to **change** data, and projections for **read-heavy** endpoints such as lists, search, reports and aggregates. Today a **record** is the usual DTO, because it is immutable, short and maps cleanly to JSON.
+
+**Key points:**
+- **Closed interface projection**: every getter matches an entity property, so Spring Data **selects only those columns**. It works with derived queries and with `@Query`.
+```java
+public interface ProductLookup {
+    Long getId();
+    String getName();
+    BigDecimal getPrice();
+}
+List<ProductLookup> findTop10ByNameContainingIgnoreCaseOrderByName(String name);
+// select p.id, p.name, p.price from products p where upper(p.name) like upper(?) ...
+```
+
+- **Open interface projection**: a getter uses `@Value("#{target.name + ' ' + target.price}")` with SpEL. Spring can't know which columns the expression needs, so it **loads the whole entity** and loses the performance benefit.
+
+- **Record / DTO via a constructor expression**: this is the cleanest way to return **aggregates** or data from several tables. The class name must be **fully qualified**, and the argument types must match a constructor exactly.
+```java
+public record OrderSummary(Long id, Instant placedAt, OrderStatus status,
+                           Long itemCount, BigDecimal total) {}
+
+@Query("""
+    select new com.shoplite.order.OrderSummary(
+        o.id, o.placedAt, o.status, count(i), coalesce(sum(i.unitPrice * i.quantity), 0))
+    from Order o left join o.items i
+    where o.customerEmail = :email
+    group by o.id, o.placedAt, o.status
+    order by o.placedAt desc""")
+List<OrderSummary> findSummariesByCustomerEmail(String email);
+```
+
+- **Derived queries can return records too**: Spring Data matches the **constructor parameter names** to entity properties, for example `List<ProductPrice> findByPriceLessThan(BigDecimal max)` with `record ProductPrice(String name, BigDecimal price)`. Recent Spring Data versions also turn a JPQL query that selects plain properties into a constructor expression when the method returns a DTO.
+
+- **Dynamic projections**: one repository method can return different shapes, chosen by the caller with a `Class<T>` parameter.
+```java
+<T> List<T> findByCustomerEmail(String email, Class<T> type);
+repo.findByCustomerEmail(email, OrderSummaryView.class);
+```
+
+- **Nested projections**: a getter can return another projection, such as `ProductView getProduct()` for a to-one association. Nesting **collections** in an interface projection usually loads entities again and can cause N+1, so for lists of children I use separate queries.
+
+**Follow-ups:**
+
+### Q: Interface projection or record DTO — which do you prefer?
+- **Interface projections** need no constructor and work directly on derived queries, which is quick for simple read models. They are **proxies**, though, so they are harder to construct in tests and their equality and serialization rely on Spring's proxy behaviour.
+
+- **Records** are plain objects, easy to test and reuse in the API layer, and the natural choice for **aggregates** or joins. In practice I use records for most read models and interface projections for quick lookups.
+
+---
+
+### Q: Are projected objects managed by the persistence context?
+- No. Only **entities** are managed. A projection is a **snapshot of values**, so changing it updates nothing, and there is no first-level cache entry or dirty check for it.
+
+- That's exactly why projections are cheaper for large read queries: Hibernate skips building and tracking entity snapshots.
+
+---
+
+### Q: Why not just map entities to DTOs in the service?
+- Mapping entities works and is fine for detail views, but it still **loads every column** and may trigger **lazy loads** for associations. For list and report endpoints, a projection reads less data and runs one predictable query.
+
+- Projections also avoid `LazyInitializationException` entirely, because there are no proxies to initialize later.
+
+---
+
+### Q: Can projections be used with pagination and native queries?
+- Yes. A projection method can take a `Pageable` and return `Page<ProductLookup>`, and Spring Data runs a separate **count query**. For aggregate queries with `group by`, I usually give an explicit `countQuery`.
+
+- With **native queries**, interface projections work by **matching column aliases** to getter names, such as `select p.name as name`. That makes them a handy way to read native results without `Object[]`.

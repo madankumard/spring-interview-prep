@@ -71,6 +71,10 @@ public class OrderService {
                 .toList();
     }
 
+    public List<OrderSummary> findOrderSummaries(String customerEmail) {
+        return orderRepository.findSummariesByCustomerEmail(customerEmail);
+    }
+
     public Optional<OrderDetailsResponse> findOrderDetails(Long id) {
         return orderRepository.findWithItemsById(id)
                 .flatMap(order -> orderRepository.findWithNotesById(id))

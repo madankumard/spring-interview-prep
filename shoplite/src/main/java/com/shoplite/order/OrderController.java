@@ -45,6 +45,11 @@ public class OrderController {
         return orderService.findOrderHistory(customerEmail);
     }
 
+    @GetMapping("/summaries")
+    public List<OrderSummary> summaries(@RequestParam String customerEmail) {
+        return orderService.findOrderSummaries(customerEmail);
+    }
+
     @GetMapping
     public PagedModel<OrderResponse> recent(@PageableDefault(size = 20, sort = "placedAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return new PagedModel<>(orderService.findRecentOrders(pageable));
