@@ -1,5 +1,6 @@
 package com.shoplite.order;
 
+import com.shoplite.payment.PaymentDeclinedException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -26,7 +27,8 @@ public class OrderController {
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<OrderResponse> place(@Valid @RequestBody PlaceOrderRequest request) {
+    public ResponseEntity<OrderResponse> place(@Valid @RequestBody PlaceOrderRequest request)
+            throws PaymentDeclinedException {
         OrderResponse order = orderService.placeOrder(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")

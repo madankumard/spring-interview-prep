@@ -92,6 +92,13 @@ public class Order {
         note.setOrder(this);
     }
 
+    public void markPaid() {
+        if (status != OrderStatus.PLACED) {
+            throw new IllegalStateException("Order " + id + " cannot be paid in status " + status);
+        }
+        this.status = OrderStatus.PAID;
+    }
+
     public BigDecimal getTotal() {
         return items.stream()
                 .map(OrderItem::getLineTotal)

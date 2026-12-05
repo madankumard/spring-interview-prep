@@ -9,8 +9,13 @@ import java.math.BigDecimal;
 @Profile("!prod")
 public class FakePaymentGateway implements PaymentGateway {
 
+    private static final BigDecimal DECLINE_ABOVE = new BigDecimal("5000.00");
+
     @Override
-    public String charge(String orderId, BigDecimal amount) {
-        return "FAKE charge " + amount + " for " + orderId;
+    public String charge(String reference, BigDecimal amount) throws PaymentDeclinedException {
+        if (amount.compareTo(DECLINE_ABOVE) > 0) {
+            throw new PaymentDeclinedException(reference, amount, "amount exceeds sandbox limit");
+        }
+        return "FAKE charge " + amount + " for " + reference;
     }
 }

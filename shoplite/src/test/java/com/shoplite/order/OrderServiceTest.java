@@ -1,6 +1,7 @@
 package com.shoplite.order;
 
 import com.shoplite.notification.NotificationService;
+import com.shoplite.payment.PaymentGateway;
 import com.shoplite.product.Product;
 import com.shoplite.product.ProductRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -19,15 +20,17 @@ import static org.mockito.Mockito.when;
 class OrderServiceTest {
 
     @Test
-    void placeOrderSavesOrderAndSendsNotification() {
+    void placeOrderSavesChargesAndSendsNotification() throws Exception {
         List<String> sent = new ArrayList<>();
-        NotificationService fake = (to, msg) -> sent.add(to + ":" + msg);
+        NotificationService fakeNotifications = (to, msg) -> sent.add(to + ":" + msg);
+        PaymentGateway approvingGateway = (reference, amount) -> "TEST charge " + amount;
         OrderRepository orderRepository = mock(OrderRepository.class);
         ProductRepository productRepository = mock(ProductRepository.class);
         when(productRepository.findById(1L))
                 .thenReturn(Optional.of(new Product("Mouse", new BigDecimal("19.99"))));
-        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        OrderService service = new OrderService(orderRepository, productRepository, fake, new SimpleMeterRegistry());
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        OrderService service = new OrderService(orderRepository, productRepository,
+                fakeNotifications, approvingGateway, new SimpleMeterRegistry());
 
         OrderResponse response = service.placeOrder(new PlaceOrderRequest(
                 "bob@shoplite.com",
@@ -36,6 +39,7 @@ class OrderServiceTest {
                 List.of(new PlaceOrderRequest.Item(1L, 2))));
 
         assertThat(response.total()).isEqualByComparingTo("39.98");
+        assertThat(response.status()).isEqualTo(OrderStatus.PAID);
         assertThat(response.items()).hasSize(1);
         assertThat(sent).singleElement().asString().startsWith("bob@shoplite.com:Order");
     }

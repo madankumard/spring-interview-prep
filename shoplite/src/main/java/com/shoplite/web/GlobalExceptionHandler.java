@@ -1,5 +1,6 @@
 package com.shoplite.web;
 
+import com.shoplite.payment.PaymentDeclinedException;
 import com.shoplite.pricing.ExchangeRateUnavailableException;
 import com.shoplite.pricing.UnsupportedCurrencyException;
 import com.shoplite.product.ProductNotFoundException;
@@ -28,6 +29,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setType(URI.create("https://api.shoplite.com/problems/product-not-found"));
         problem.setTitle("Product not found");
         problem.setProperty("productId", ex.getProductId());
+        return problem;
+    }
+
+    @ExceptionHandler(PaymentDeclinedException.class)
+    public ProblemDetail handlePaymentDeclined(PaymentDeclinedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.PAYMENT_REQUIRED, ex.getMessage());
+        problem.setType(URI.create("https://api.shoplite.com/problems/payment-declined"));
+        problem.setTitle("Payment declined");
+        problem.setProperty("reference", ex.getReference());
         return problem;
     }
 

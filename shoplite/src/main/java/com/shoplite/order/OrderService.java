@@ -11,10 +11,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import com.shoplite.payment.PaymentDeclinedException;
+import com.shoplite.payment.PaymentGateway;
 
 @Service
 @Transactional(readOnly = true)
@@ -25,20 +28,23 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
     private final NotificationService notificationService;
+    private final PaymentGateway paymentGateway;
     private final Counter ordersPlaced;
 
     public OrderService(OrderRepository orderRepository,
                         ProductRepository productRepository,
                         @Qualifier("emailNotificationService") NotificationService notificationService,
+                        PaymentGateway paymentGateway,
                         MeterRegistry meterRegistry) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.notificationService = notificationService;
+        this.paymentGateway = paymentGateway;
         this.ordersPlaced = meterRegistry.counter("shoplite.orders.placed");
     }
 
-    @Transactional
-    public OrderResponse placeOrder(PlaceOrderRequest request) {
+    @Transactional(rollbackFor = PaymentDeclinedException.class)
+    public OrderResponse placeOrder(PlaceOrderRequest request) throws PaymentDeclinedException {
         Order order = new Order(request.customerEmail(),
                 request.shippingAddress().toAddress(),
                 request.paymentMethod());
@@ -47,11 +53,17 @@ public class OrderService {
                     .orElseThrow(() -> new ProductNotFoundException(line.productId()));
             order.addItem(new OrderItem(product, line.quantity()));
         }
-        Order saved = orderRepository.save(order);
+
+        Order saved = orderRepository.saveAndFlush(order);
         log.info("Placed order {} with {} items, total {}",
                 saved.getId(), saved.getItems().size(), saved.getTotal());
+
+        String receipt = paymentGateway.charge("ORD-" + saved.getId(), saved.getTotal());
+        saved.markPaid();
+        log.info("Order {} paid: {}", saved.getId(), receipt);
+
         notificationService.send(request.customerEmail(),
-                "Order " + saved.getId() + " placed, total " + saved.getTotal());
+                "Order " + saved.getId() + " paid, total " + saved.getTotal());
         ordersPlaced.increment();
         return OrderResponse.from(saved);
     }

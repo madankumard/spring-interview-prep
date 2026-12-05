@@ -484,3 +484,98 @@ save / dirty checking → @PrePersist/@PreUpdate → AuditingEntityListener → 
 - **Hibernate Envers** adds `@Audited` to entities and records every insert, update and delete in revision tables, with a revision entity that can hold the user and timestamp. You can query an entity **as of a given revision**.
 
 - The alternatives are **database triggers** writing to history tables, or **CDC** tools like Debezium streaming the write-ahead log. Those also capture changes made outside the app.
+
+## JPA 26 — How @Transactional works (proxies, self-invocation, checked vs unchecked rollback)
+
+**Answer:**
+- `@Transactional` is implemented with **Spring AOP proxies**. Spring wraps the bean in a proxy (CGLIB for classes) whose **`TransactionInterceptor`** asks the **`PlatformTransactionManager`**, which is `JpaTransactionManager` in a JPA app, to begin a transaction. It then calls your method and **commits** or **rolls back** when the method returns or throws. The transaction and its `EntityManager` are bound to the **current thread**, so repositories called inside join it automatically.
+
+- Because it's proxy-based, only **calls that come through the proxy** are transactional. **Self-invocation**, meaning `this.otherMethod()` inside the same class, goes straight to the target object and **ignores** the annotation. The same applies to `private` methods and to objects not managed by Spring.
+```java
+@Service
+public class OrderService {
+
+    public void placeAll(List<PlaceOrderRequest> requests) {
+        requests.forEach(r -> this.placeOrder(r));   // ❌ self-invocation: proxy skipped, no tx
+    }
+
+    @Transactional
+    public OrderResponse placeOrder(PlaceOrderRequest r) { ... }   // ✅ tx only when called via the proxy
+
+    @Transactional
+    private void markPaid(Order o) { ... }          // ❌ private: never intercepted
+}
+
+@RestController
+class OrderController {
+    private final OrderService orderService;          // injected → this is the proxy
+
+    void place(PlaceOrderRequest r) {
+        orderService.placeOrder(r);                    // ✅ goes through the proxy → tx starts
+        new OrderService(...).placeOrder(r);           // ❌ created with new: not a Spring bean, no proxy
+    }
+}
+```
+
+- By default, Spring rolls back only on **unchecked exceptions** (`RuntimeException` and `Error`). A **checked exception commits** the transaction, unless you add `rollbackFor = SomeCheckedException.class` or make the exception unchecked.
+
+**Key points:**
+- **The proxy flow**: the caller holds a reference to the proxy, not to your object, and the transaction logic runs around the real method.
+```
+controller → [OrderService proxy] → TransactionInterceptor
+                 begin tx (JpaTransactionManager: new EntityManager + JDBC connection, autocommit off)
+                 → real OrderService.placeOrder()  → repositories join the same tx
+                 ← return  → flush + commit       |  ← RuntimeException → rollback
+```
+
+- **Self-invocation bypasses the proxy**: here, `placeAll` has no transaction, and the inner `@Transactional` is ignored. The fixes are to move the method to **another bean**, use **`TransactionTemplate`** for programmatic transactions, or annotate the outer public method.
+```java
+public void placeAll(List<PlaceOrderRequest> requests) {
+    requests.forEach(this::placeOrder);       // this.placeOrder → no proxy → no transaction
+}
+@Transactional
+public OrderResponse placeOrder(PlaceOrderRequest r) { ... }
+```
+
+- **Method visibility**: `private` methods are never intercepted. Since **Spring 6**, class-based (CGLIB) proxies also handle **`protected` and package-private** methods. `final` methods and `final` classes can't be proxied with CGLIB.
+
+- **Rollback rules**: checked exceptions commit by default, which is a convention inherited from EJB, where a checked exception is a **business outcome** the caller can handle. Use `rollbackFor` for checked exceptions that must undo the work, and `noRollbackFor` for runtime exceptions that shouldn't.
+```java
+@Transactional(rollbackFor = PaymentDeclinedException.class)
+public OrderResponse placeOrder(PlaceOrderRequest request) throws PaymentDeclinedException {
+    orderRepository.saveAndFlush(order);          // INSERT sent
+    paymentGateway.charge(...);                   // throws checked → rolled back thanks to rollbackFor
+}
+```
+
+- **Swallowing exceptions changes the outcome**: if you **catch** the exception inside the transactional method, the proxy never sees it and **commits**. If an inner `@Transactional` method (REQUIRED) threw a runtime exception, the shared transaction is already **marked rollback-only**, so the outer commit fails with **`UnexpectedRollbackException`**.
+
+- **Where to put it**: on **service methods** that form one business operation, not on controllers or repositories. A class-level `@Transactional(readOnly = true)` with method-level `@Transactional` on writes is a common default. Spring also supports `jakarta.transaction.Transactional`, but its rollback attribute is called `rollbackOn`, and Spring's annotation offers more, such as `readOnly` and `propagation` names.
+
+**Follow-ups:**
+
+### Q: Why does @Transactional not work when I call the method from the same class?
+- The annotation is applied by the **proxy around the bean**. Inside the class, `this` refers to the **raw object**, not the proxy, so the call never passes through the `TransactionInterceptor`. No transaction starts, and settings like `REQUIRES_NEW` are silently ignored.
+
+- The usual fix is to **extract the method into a separate bean**, for example a `PaymentService`, and inject it. Other options are `TransactionTemplate`, or injecting the bean into itself with `@Lazy`, which works but is considered a smell.
+
+---
+
+### Q: How do you check whether a transaction is really active?
+- Turn on **`org.springframework.orm.jpa.JpaTransactionManager: DEBUG`**. It logs `Creating new transaction with name [com.shoplite.order.OrderService.placeOrder]: PROPAGATION_REQUIRED,ISOLATION_DEFAULT`, `Participating in existing transaction`, `Committing` and `Rolling back`, which makes missing or unexpected transactions obvious.
+
+- In code or tests, **`TransactionSynchronizationManager.isActualTransactionActive()`** returns whether the current thread has a transaction.
+
+---
+
+### Q: What is UnexpectedRollbackException?
+- It happens when an **inner `@Transactional` method** that shares the outer transaction (REQUIRED) throws a runtime exception. The interceptor **marks the whole transaction rollback-only**. If the outer method **catches** that exception and returns normally, its commit attempt finds the rollback-only flag and throws `UnexpectedRollbackException`.
+
+- The fix is to not swallow the exception. If the inner work really should be independent, run it with **`REQUIRES_NEW`** in a separate bean, so its failure doesn't poison the outer transaction (JPA 27).
+
+---
+
+### Q: Does @Transactional work on interfaces and on private methods?
+- Spring recommends annotating **concrete classes or their methods**. Annotations on interfaces work with interface-based JDK proxies and are also detected by CGLIB proxies in recent Spring versions, but class-level annotation is clearer.
+
+- **Private** methods are never transactional, because a proxy can't override them. Since Spring 6, CGLIB proxies support protected and package-private methods too.
