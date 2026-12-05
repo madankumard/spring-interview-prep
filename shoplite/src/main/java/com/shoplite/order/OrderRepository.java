@@ -1,5 +1,8 @@
 package com.shoplite.order;
 
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.ScrollPosition;
+import org.springframework.data.domain.Window;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -28,4 +31,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             order by o.placedAt desc
             """)
     List<OrderSummary> findSummariesByCustomerEmail(String email);
+
+    Window<Order> findByCustomerEmailOrderByPlacedAtDescIdDesc(String customerEmail,
+                                                               ScrollPosition position,
+                                                               Limit limit);
 }

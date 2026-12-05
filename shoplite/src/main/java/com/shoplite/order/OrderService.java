@@ -9,8 +9,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -73,6 +72,23 @@ public class OrderService {
 
     public List<OrderSummary> findOrderSummaries(String customerEmail) {
         return orderRepository.findSummariesByCustomerEmail(customerEmail);
+    }
+
+    public OrderFeedResponse findOrderFeed(String customerEmail, String cursor, int size) {
+        ScrollPosition position = cursor == null
+                ? ScrollPosition.keyset()
+                : OrderFeedCursor.decode(cursor).toPosition();
+
+        Window<Order> window = orderRepository.findByCustomerEmailOrderByPlacedAtDescIdDesc(
+                customerEmail, position, Limit.of(size));
+
+        String nextCursor = window.hasNext()
+                ? OrderFeedCursor.from((KeysetScrollPosition) window.positionAt(window.size() - 1)).encode()
+                : null;
+
+        return new OrderFeedResponse(
+                window.getContent().stream().map(OrderFeedResponse.Item::from).toList(),
+                nextCursor);
     }
 
     public Optional<OrderDetailsResponse> findOrderDetails(Long id) {

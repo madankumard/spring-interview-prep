@@ -21,6 +21,10 @@ spring:
         order_updates: true
         generate_statistics: false
         default_batch_fetch_size: 50
+  data:
+    web:
+      pageable:
+        max-page-size: 100
   mvc:
     apiversion:
       use:

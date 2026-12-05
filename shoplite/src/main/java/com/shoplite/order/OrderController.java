@@ -1,6 +1,8 @@
 package com.shoplite.order;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -48,6 +50,13 @@ public class OrderController {
     @GetMapping("/summaries")
     public List<OrderSummary> summaries(@RequestParam String customerEmail) {
         return orderService.findOrderSummaries(customerEmail);
+    }
+
+    @GetMapping("/feed")
+    public OrderFeedResponse feed(@RequestParam String customerEmail,
+                                  @RequestParam(required = false) String cursor,
+                                  @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
+        return orderService.findOrderFeed(customerEmail, cursor, size);
     }
 
     @GetMapping

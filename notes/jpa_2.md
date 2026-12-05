@@ -276,3 +276,75 @@ List<Product> result = em.createQuery(q).getResultList();
 - Yes. Inside a spec you can call `root.fetch("items", JoinType.LEFT)`, but it has to be skipped for the **count query** that paging runs. The usual check is `query.getResultType() != Long.class`.
 
 - A cleaner way is to combine `findAll(spec, pageable)` with **`@EntityGraph`** on an overridden repository method, or with `default_batch_fetch_size`. That keeps the specs about filtering only.
+
+## JPA 23 — Pagination & sorting — Pageable in the API (page/size/sort params), Page vs Slice vs keyset (scroll)
+
+**Answer:**
+- In a Spring MVC controller, a **`Pageable`** parameter is filled automatically from the **`page`, `size` and `sort`** query params, for example `?page=0&size=20&sort=placedAt,desc`, and passed straight to the repository. Pages are **0-based**, `@PageableDefault` sets the defaults, and `max-page-size` stops clients from asking for a million rows.
+
+- A **`Page`** returns the content plus **total elements and total pages**, which costs an extra **count query**. A **`Slice`** only knows whether there's a **next** page: it fetches `size + 1` rows and runs no count, which suits "load more" lists.
+
+- Both use **offset pagination**, which gets **slower on deep pages** and can skip or repeat rows when data changes between requests. **Keyset (cursor) pagination**, done with Spring Data's **scroll API** (`Window`, `ScrollPosition`), continues from the **last seen sort values** with a WHERE clause. It's fast on any page and stable, but you can't jump to page N.
+
+**Key points:**
+- **Pageable in the controller**: return `PagedModel` (or a DTO) rather than raw `PageImpl`, because Spring Data warns that `PageImpl`'s JSON structure isn't stable. Configure a global maximum page size.
+```java
+@GetMapping
+public PagedModel<OrderResponse> recent(
+        @PageableDefault(size = 20, sort = "placedAt", direction = Sort.Direction.DESC) Pageable pageable) {
+    return new PagedModel<>(orderService.findRecentOrders(pageable));
+}
+```
+```yaml
+spring.data.web.pageable.max-page-size: 100
+```
+
+- **Sorting comes from the client**: Spring Data rejects unknown properties with **`PropertyReferenceException`**, but a client can still sort by any real field, including unindexed ones that are slow on large tables. In public APIs I **whitelist** the allowed sort fields, and I make sure the common sorts have an **index**.
+
+- **Page vs Slice**: just change the return type. **`Slice`** skips the count, which matters when `count(*)` over a big filtered table is expensive. For a complex `@Query`, give `Page` an explicit **`countQuery`**.
+```java
+Page<Order>  findByStatus(OrderStatus status, Pageable pageable);   // select ... limit/offset + select count(*)
+Slice<Order> findByCustomerEmail(String email, Pageable pageable);  // select ... limit size+1, no count
+```
+
+- **Why deep offsets are slow**: `offset 100000 limit 20` makes the database **read and throw away** 100,000 rows. Rows inserted or deleted between requests also shift the offsets, so users see duplicates or miss items.
+
+- **Keyset scrolling with `Window`**: the sort must be **unique and deterministic**, so add the id as a tie-breaker. The client sends back the last row's keys, which Spring Data turns into a WHERE condition. An **index** on the filter plus sort columns makes every page equally fast.
+```java
+Window<Order> findByCustomerEmailOrderByPlacedAtDescIdDesc(String email, ScrollPosition position, Limit limit);
+
+Window<Order> first = repo.findByCustomerEmailOrderByPlacedAtDescIdDesc(email, ScrollPosition.keyset(), Limit.of(20));
+ScrollPosition next = first.positionAt(first.size() - 1);   // keys: {placedAt=..., id=...}
+// next page SQL: where customer_email=? and (placed_at<? or (placed_at=? and id<?)) order by placed_at desc, id desc limit 21
+```
+```sql
+create index idx_orders_customer_placed on orders (customer_email, placed_at desc, id desc);
+```
+
+**Follow-ups:**
+
+### Q: When would you choose offset vs keyset pagination?
+- I use **offset pagination** (`Page`) for admin tables and back-office screens: users want **page numbers and totals**, the data sets are moderate, and nobody goes to page 5,000.
+
+- I use **keyset** for **infinite scroll, feeds, mobile apps, public APIs and exports** over big or fast-changing tables. Performance stays constant and items don't shift between pages. The trade-off is that there's no "jump to page N" and no total count.
+
+---
+
+### Q: Why must the sort include a unique column like id?
+- If several rows share the same `placed_at`, their order isn't defined, so the database may return them in a **different order on each query**. Offset pages can then repeat or skip rows, and a keyset can't tell where to continue among equal values.
+
+- Adding **`id` as the last sort key** makes the order **total and stable**. It's also required for keyset scrolling, because the cursor must point to exactly one row.
+
+---
+
+### Q: How do you expose a keyset cursor in a REST API?
+- I return an **opaque `nextCursor`** token, usually the last row's sort keys **Base64-encoded**, plus `null` when there are no more rows. The client just sends `?cursor=...` back. Clients never build cursors themselves, so the format can change later.
+
+- The server decodes and validates the token, returning **400 for a malformed cursor**, and turns it into `ScrollPosition.forward(keys)` for the repository.
+
+---
+
+### Q: What about pagination with JOIN FETCH?
+- Paging a query that **join-fetches a collection** multiplies rows, so a page limit would cut through an order's items. Older Hibernate versions paged **in memory** with the HHH90003004 warning, while Hibernate 7 pages the parents in a **subquery** (JPA 15).
+
+- The safe pattern is still to page the **parents only** and load the children with `default_batch_fetch_size`, or with a second query by the page's ids.
