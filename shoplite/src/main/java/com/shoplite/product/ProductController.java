@@ -45,8 +45,10 @@ public class ProductController {
 
     @GetMapping
     public List<ProductResponse> list(@RequestParam(required = false) String name,
-                                      @RequestParam(required = false) @PositiveOrZero BigDecimal maxPrice) {
-        return productService.searchProducts(name, maxPrice).stream()
+                                      @RequestParam(required = false) @PositiveOrZero BigDecimal minPrice,
+                                      @RequestParam(required = false) @PositiveOrZero BigDecimal maxPrice,
+                                      @RequestParam(required = false) Boolean inStock) {
+        return productService.searchProducts(name, minPrice, maxPrice, inStock).stream()
                 .map(ProductResponse::from)
                 .toList();
     }

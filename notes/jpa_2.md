@@ -154,3 +154,125 @@ List<Product> searchByName(String pattern);   // managed Products
 - **`@NamedQuery`** defines JPQL on the entity class with a name, and Spring Data uses it when the repository method name matches `Entity.methodName`. It's an older style, and today `@Query` on the repository method is preferred because the query sits next to its usage.
 
 - **`@NativeQuery`** (Spring Data JPA 3.4+) is a shortcut for `@Query(value = "...", nativeQuery = true)`. It reads better and also supports `sqlResultSetMapping`.
+
+## JPA 21 — @Modifying and clearAutomatically
+
+**Answer:**
+- **`@Modifying`** marks a `@Query` method as a **write statement** (`update`, `delete` or native `insert`) rather than a select. Spring Data then calls `executeUpdate()` and returns the **number of affected rows**. Without the annotation, the method fails because Spring tries to read a result set.
+
+- These **bulk statements go straight to the database** and skip the persistence context. Entities already loaded in the transaction keep their **old values**, and pending changes in memory may not be written yet.
+
+- **`flushAutomatically = true`** writes pending changes **before** the statement runs, and **`clearAutomatically = true`** empties the persistence context **after** it, so later reads load fresh data. I usually set both on bulk updates.
+
+**Key points:**
+- **Basic usage**: a write needs **`@Modifying`** and an active **transaction**. Without a transaction, you get `TransactionRequiredException`. The return type is `int` (the row count) or `void`.
+```java
+@Modifying(flushAutomatically = true, clearAutomatically = true)
+@Query("update Product p set p.price = round(p.price * :factor, 2) where lower(p.name) like lower(concat('%', :name, '%'))")
+int adjustPrices(String name, BigDecimal factor);
+```
+
+- **The stale-read problem**: here, `p` was loaded before the update and is still in the L1 cache. Without a clear, `findById` returns the **same managed object** with the old price, even though the database has the new one.
+```java
+Product p = repo.findById(1L).orElseThrow();   // price 100, now managed
+repo.adjustPrices("lamp", new BigDecimal("1.10"));
+repo.findById(1L).get().getPrice();            // 100 without clear, 110 with clearAutomatically
+```
+
+- **Why flush first**: a pending dirty change (say a new name) is still in memory when the bulk update runs. With `clearAutomatically` but **no flush**, the clear **discards that unsaved change** silently. `flushAutomatically` writes it before the bulk statement. Hibernate's default AUTO flush mode often flushes before queries on the same table anyway, but setting it explicitly makes the intent clear.
+
+- **What bulk statements skip**:
+  - **Entity listeners and callbacks** (`@PreUpdate`), so auditing such as `@LastModifiedDate` isn't applied.
+  - **Cascades** and **orphan removal**.
+  - The **`@Version` increment**, so increase it yourself if you use optimistic locking.
+
+  Hibernate does **evict the affected L2 cache region** after the statement.
+```java
+@Modifying
+@Query("update Order o set o.status = :status, o.version = o.version + 1 where o.id in :ids")
+int updateStatus(List<Long> ids, OrderStatus status);
+```
+
+- **Derived `deleteBy...` vs bulk delete**: a derived `deleteByCustomerEmail` **loads each entity** and calls `remove`, so cascades and listeners run, but it costs one statement per row. An `@Modifying @Query("delete from Order o where ...")` runs **one DELETE** and skips cascades, so child rows must be deleted first or by `ON DELETE CASCADE` in the database.
+
+**Follow-ups:**
+
+### Q: What happens if you forget @Modifying?
+- Spring Data treats the method as a query and calls `getResultList()` on an UPDATE or DELETE. Hibernate rejects that with an **`InvalidDataAccessApiUsageException`** that wraps an `IllegalStateException` or `IllegalSelectQueryException`, saying the statement is not a select.
+
+- The fix is to add `@Modifying` and make sure the call runs inside a **`@Transactional`** method that isn't read-only.
+
+---
+
+### Q: Is clearAutomatically always safe?
+- Not always. **`clear()` detaches every entity** in the persistence context, not just the updated ones. Entities the caller still holds become detached, so later changes to them are **not saved**, and touching their unloaded lazy associations throws `LazyInitializationException`.
+
+- That's why I keep bulk updates in their own **service method or transaction**, and reload whatever I need afterwards, rather than mixing them into code that works with many managed entities.
+
+---
+
+### Q: When do you use a bulk @Modifying query instead of loading entities?
+- I use it when the **same change applies to many rows** and no per-entity logic is needed, for example marking expired carts, cancelling stale orders or a price adjustment. One statement replaces thousands of selects and updates.
+
+- I load entities instead when domain rules, listeners, auditing or optimistic locking matter, or when only a few rows change. Dirty checking with JDBC batching is efficient enough there.
+
+## JPA 22 — Specifications / Criteria API / Querydsl
+
+**Answer:**
+- All three solve **dynamic queries**: search screens where any combination of filters may be set, so the WHERE clause is built at **runtime**. Writing one `@Query` per combination, or concatenating JPQL strings, doesn't scale and is error-prone.
+
+- The **Criteria API** is the JPA standard: you build the query as Java objects through `CriteriaBuilder`, which is type-safe but verbose. **Spring Data Specifications** wrap Criteria predicates into small **reusable, combinable** pieces, such as `nameContains(..)` and `priceAtMost(..)`, and the repository runs them through **`JpaSpecificationExecutor`**.
+
+- **Querydsl** is a separate library that generates `Q` classes from entities and gives a **fluent, readable** query DSL: `product.price.loe(max).and(product.name.containsIgnoreCase(n))`. I default to **Specifications**, because they need no extra dependency or code generation, and use Querydsl when a team prefers its readability for many complex queries.
+
+**Key points:**
+- **A specification is one predicate**: each method returns a predicate for one filter, or **`unrestricted()`** when the filter isn't set, so it adds nothing to the WHERE clause. Spring Data JPA 4 added **`PredicateSpecification`**, which needs only the root and the builder, and stopped accepting `null` specs.
+```java
+public static PredicateSpecification<Product> priceAtMost(BigDecimal max) {
+    if (max == null) return PredicateSpecification.unrestricted();
+    return (from, cb) -> cb.lessThanOrEqualTo(from.<BigDecimal>get("price"), max);
+}
+```
+
+- **Composing**: combine specs with `and`, `or`, `not`, `allOf` and `anyOf`. Only the filters that are set end up in the SQL.
+```java
+public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {}
+
+var spec = PredicateSpecification.allOf(nameContains(name), priceAtLeast(min), priceAtMost(max));
+productRepository.findAll(Specification.where(spec), Sort.by("name"));
+// name + max set ->  where lower(p.name) like ? and p.price <= ?
+```
+
+- **`JpaSpecificationExecutor` methods**: `findAll(spec)`, `findAll(spec, pageable)`, `findAll(spec, sort)`, `count`, `exists` and `findOne`. Since Spring Data JPA 4 there are also `update` and `delete` specs. `findBy(spec, q -> q.as(Dto.class).page(pageable))` adds **projections and paging** through a fluent query.
+
+- **Plain Criteria API**: it's useful when you need full control, such as subqueries, multiselect or tuple results, outside Spring Data. The same filter takes much more code.
+```java
+CriteriaBuilder cb = em.getCriteriaBuilder();
+CriteriaQuery<Product> q = cb.createQuery(Product.class);
+Root<Product> p = q.from(Product.class);
+q.select(p).where(cb.lessThanOrEqualTo(p.<BigDecimal>get("price"), max));
+List<Product> result = em.createQuery(q).getResultList();
+```
+
+- **Type safety with the metamodel**: string attribute names like `"price"` only fail at **runtime**. The **Hibernate processor** (`hibernate-processor`, an annotation processor) generates `Product_` classes, so `from.get(Product_.price)` is checked at **compile time**. Querydsl's `QProduct` gives the same safety.
+
+**Follow-ups:**
+
+### Q: Specifications vs Querydsl — which would you pick?
+- **Specifications** are built into Spring Data JPA, so there's no extra dependency or build plugin, and they compose well for search filters. Their downside is the verbose Criteria syntax inside each spec.
+
+- **Querydsl** reads almost like SQL and is great for complex joins and projections, but it needs **code generation**. The original project went largely unmaintained, so teams now use the community **OpenFeign fork**. I pick Specifications for typical filter screens and Querydsl only if the team already uses it.
+
+---
+
+### Q: How do you handle optional filters without Specifications?
+- One trick is a JPQL query with **null checks**: `where (:name is null or p.name like :name) and (:max is null or p.price <= :max)`. It works for a few filters, but the database gets one generic query that's harder to optimise, and some drivers struggle with typing null parameters.
+
+- **Query by Example** (`Example.of(probe)`) is another option for simple equality and like matching, but it can't do ranges such as `price <= max`. For real search screens, Specifications are cleaner.
+
+---
+
+### Q: Can Specifications fetch associations or avoid N+1?
+- Yes. Inside a spec you can call `root.fetch("items", JoinType.LEFT)`, but it has to be skipped for the **count query** that paging runs. The usual check is `query.getResultType() != Long.class`.
+
+- A cleaner way is to combine `findAll(spec, pageable)` with **`@EntityGraph`** on an overridden repository method, or with `default_batch_fetch_size`. That keeps the specs about filtering only.

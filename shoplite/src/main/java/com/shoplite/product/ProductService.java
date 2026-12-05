@@ -2,9 +2,11 @@ package com.shoplite.product;
 
 import com.shoplite.pricing.ConvertedAmount;
 import com.shoplite.pricing.CurrencyConversionService;
-import jakarta.validation.constraints.Max;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.PredicateSpecification;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,6 +14,11 @@ import java.math.BigDecimal;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+
+import static com.shoplite.product.ProductSpecifications.inStock;
+import static com.shoplite.product.ProductSpecifications.nameContains;
+import static com.shoplite.product.ProductSpecifications.priceAtLeast;
+import static com.shoplite.product.ProductSpecifications.priceAtMost;
 
 @Service
 @Transactional(readOnly = true)
@@ -37,13 +44,15 @@ public class ProductService {
         return currencyConversionService.convert(product.getPrice(), BASE_CURRENCY, currency);
     }
 
-    public List<Product> searchProducts(String name, BigDecimal maxPrice) {
-        log.info("Searching products name={} maxPrice={}", name, maxPrice);
-        return productRepository.findAll().stream()
-                .filter(p -> name == null
-                        || (p.getName() != null && p.getName().toLowerCase().contains(name.toLowerCase())))
-                .filter(p -> maxPrice == null || p.getPrice().compareTo(maxPrice) <= 0)
-                .toList();
+    public List<Product> searchProducts(String name, BigDecimal minPrice, BigDecimal maxPrice, Boolean inStockOnly) {
+        log.info("Searching products name={} minPrice={} maxPrice={} inStock={}", name, minPrice, maxPrice, inStockOnly);
+        PredicateSpecification<Product> filters = PredicateSpecification.allOf(
+                nameContains(name),
+                priceAtLeast(minPrice),
+                priceAtMost(maxPrice),
+                inStock(inStockOnly));
+
+        return productRepository.findAll(Specification.where(filters), Sort.by("name"));
     }
 
     public List<ProductLookup> lookupProducts(String name) {

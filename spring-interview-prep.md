@@ -219,8 +219,8 @@ You don't need to do them separately — answering the questions in order covers
 **Repositories**
 - [x] **19.** Repository hierarchy (CrudRepository, ListCrudRepository, JpaRepository)
 - [x] **20.** Derived queries vs @Query (JPQL / native)
-- [ ] **21.** @Modifying and clearAutomatically
-- [ ] **22.** Specifications / Criteria API / Querydsl
+- [x] **21.** @Modifying and clearAutomatically
+- [x] **22.** Specifications / Criteria API / Querydsl
 - [ ] **23.** Pagination & sorting — Pageable in the API (page/size/sort params), Page vs Slice vs keyset (scroll)
 - [ ] **24.** Custom repository implementations
 - [ ] **25.** Auditing (@CreatedDate, @LastModifiedBy, @EnableJpaAuditing)
