@@ -1,5 +1,6 @@
 package com.shoplite.product;
 
+import com.shoplite.common.AuditableEntity;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
@@ -7,7 +8,7 @@ import java.math.BigDecimal;
 @Entity
 @Table(name = "products")
 @EntityListeners(ProductLifecycleListener.class)
-public class Product {
+public class Product extends AuditableEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "products_seq")
@@ -25,10 +26,6 @@ public class Product {
 
     @Column(name = "stock_quantity", nullable = false)
     private int stockQuantity;
-
-    public int getStockQuantity() {
-        return stockQuantity;
-    }
 
     protected Product() {}
 
@@ -60,5 +57,9 @@ public class Product {
 
     public BigDecimal getCostPrice() {
         return costPrice;
+    }
+
+    public int getStockQuantity() {
+        return stockQuantity;
     }
 }

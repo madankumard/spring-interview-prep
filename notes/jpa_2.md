@@ -348,3 +348,139 @@ create index idx_orders_customer_placed on orders (customer_email, placed_at des
 - Paging a query that **join-fetches a collection** multiplies rows, so a page limit would cut through an order's items. Older Hibernate versions paged **in memory** with the HHH90003004 warning, while Hibernate 7 pages the parents in a **subquery** (JPA 15).
 
 - The safe pattern is still to page the **parents only** and load the children with `default_batch_fetch_size`, or with a second query by the page's ids.
+
+## JPA 24 — Custom repository implementations
+
+**Answer:**
+- When a query can't be expressed as a derived query, `@Query` or a Specification, I add a **repository fragment**. That's a separate interface with my own implementation class, which the main repository extends. Spring Data **merges** the generated methods and my hand-written ones into one repository proxy.
+
+- The implementation class must be named after the fragment interface with an **`Impl` suffix**, such as `OrderRepositoryCustomImpl`. It's a normal Spring bean, so it can inject the **`EntityManager`**, `JdbcClient` or anything else.
+
+- Typical uses are **complex dynamic queries** with the Criteria API, Hibernate-specific features, native SQL with manual mapping, or bulk JDBC operations, while callers still use one repository.
+
+**Key points:**
+- **The fragment pattern**: three pieces. A fragment interface, its `Impl` class, and the repository extending both `JpaRepository` and the fragment.
+```java
+public interface OrderRepositoryCustom {
+    List<OrderSummary> search(OrderSearchFilter filter);
+}
+
+class OrderRepositoryCustomImpl implements OrderRepositoryCustom {
+    private final EntityManager em;
+    OrderRepositoryCustomImpl(EntityManager em) { this.em = em; }
+
+    public List<OrderSummary> search(OrderSearchFilter filter) {
+        // Criteria API / dynamic JPQL / native SQL built here
+    }
+}
+
+public interface OrderRepository extends JpaRepository<Order, Long>, OrderRepositoryCustom { }
+```
+
+- **Naming is the contract**: Spring finds the implementation by the **`Impl` postfix**. A typo in the class name means Spring tries to **derive a query** from the method name and fails at startup with "No property search found". The postfix can be changed with `@EnableJpaRepositories(repositoryImplementationPostfix = ...)`.
+
+- **Overriding built-in methods**: a fragment can declare a method with the same signature as a `CrudRepository` method, such as `save`, and its implementation **wins** over `SimpleJpaRepository`. I rarely use this, because it surprises readers.
+
+- **Custom base repository**: to add a method to **every** repository, extend `SimpleJpaRepository` and register it with `@EnableJpaRepositories(repositoryBaseClass = MyBaseRepository.class)`. A common example is a `refresh(entity)` or `findByIdOrThrow(id)` method.
+
+**Follow-ups:**
+
+### Q: Fragment vs just writing a separate @Repository class?
+- Both work. A **fragment** keeps one entry point (`orderRepository.search(...)`), so services don't need to know which queries are generated and which are hand-written, and tests can mock one interface.
+
+- A **separate query class**, like ShopLite's `ProductStatsQuery` using `JdbcClient`, is clearer when the code is a different concern, such as reporting SQL over several tables. Many teams prefer this for read models.
+
+---
+
+### Q: Are custom implementations transactional?
+- Not automatically. `SimpleJpaRepository` has `@Transactional` on its methods, but your `Impl` class doesn't, so it joins the **caller's transaction** if one exists. If it writes data, annotate the method with `@Transactional`, or call it from a transactional service method.
+
+## JPA 25 — Auditing (@CreatedDate, @LastModifiedBy, @EnableJpaAuditing)
+
+**Answer:**
+- **Spring Data auditing** fills in **who and when** automatically: `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` and `@LastModifiedBy` fields are set when an entity is inserted or updated. You turn it on with **`@EnableJpaAuditing`** and attach **`AuditingEntityListener`** to the entity.
+
+- The timestamps come from a **`DateTimeProvider`**, which defaults to the current time. The user comes from an **`AuditorAware<T>`** bean that you write, usually reading the current user from **Spring Security's `SecurityContext`**, with a fallback like `"system"` for jobs.
+
+- The usual place for these fields is a shared **`@MappedSuperclass`**, so every entity gets them. Auditing runs through **JPA lifecycle callbacks** (`@PrePersist`/`@PreUpdate`), so it only works for changes that go **through the persistence context**. Bulk JPQL or native updates bypass it.
+
+**Key points:**
+- **Shared base class**: the listener on the mapped superclass applies to every entity that extends it. Use `updatable = false` on the created columns so they can never be overwritten.
+```java
+@MappedSuperclass
+@EntityListeners(AuditingEntityListener.class)
+public abstract class AuditableEntity {
+    @CreatedDate      @Column(name = "created_at", nullable = false, updatable = false) private Instant createdAt;
+    @CreatedBy        @Column(name = "created_by", nullable = false, updatable = false) private String createdBy;
+    @LastModifiedDate @Column(name = "updated_at", nullable = false) private Instant updatedAt;
+    @LastModifiedBy   @Column(name = "updated_by", nullable = false) private String updatedBy;
+}
+```
+
+- **Enabling it and supplying the user and time**: `AuditorAware` returns the current principal's name. A `DateTimeProvider` built on an injected **`Clock`** makes timestamps testable.
+```java
+@Configuration
+@EnableJpaAuditing(auditorAwareRef = "auditorAware", dateTimeProviderRef = "auditingDateTimeProvider")
+class JpaAuditingConfig {
+    @Bean AuditorAware<String> auditorAware() {
+        return () -> Optional.ofNullable(SecurityContextHolder.getContext().getAuthentication())
+                .filter(a -> a.isAuthenticated() && !(a instanceof AnonymousAuthenticationToken))
+                .map(Authentication::getName)
+                .or(() -> Optional.of("system"));
+    }
+    @Bean DateTimeProvider auditingDateTimeProvider(Clock clock) {
+        return () -> Optional.of(Instant.now(clock));
+    }
+}
+```
+
+- **On insert, both pairs are set**: by default the "modified" fields are filled at creation too (`modifyOnCreate = true`), so `updated_at` equals `created_at` for a new row. On later updates, only the modified fields change, and only when the entity is actually **dirty**.
+
+- **What auditing does NOT catch**: `@Modifying` bulk updates, native SQL and changes from other systems. Set `updated_at` yourself in the bulk query, or use a **database trigger** when every write path must be covered.
+```java
+@Query("update Product p set p.price = :price, p.updatedAt = :now, p.updatedBy = :user where ...")
+```
+
+- **Full history vs last change**: these four fields record only the **latest** change. For a complete change history, use **Hibernate Envers** (`@Audited`), which writes every revision to `_AUD` tables, or database-level change-data capture.
+
+**Follow-ups:**
+
+### Q: How is the auditing config wired together if nothing calls it?
+- Everything is linked through **annotations and bean names**. `@EnableJpaAuditing` registers Spring Data's **`AuditingHandler`**, and `auditorAwareRef` and `dateTimeProviderRef` point to the `AuditorAware` and `DateTimeProvider` beans **by name**. Rename a bean method without updating the string, and startup fails.
+
+- The entity opts in with **`@EntityListeners(AuditingEntityListener.class)`**. Hibernate calls that listener on `@PrePersist` and `@PreUpdate`, and Spring Data has injected the `AuditingHandler` into it. The handler asks the two beans for the time and the user, then finds the `@CreatedDate` and `@LastModifiedBy` fields **by reflection** and sets them, so no setters are needed.
+```
+save / dirty checking → @PrePersist/@PreUpdate → AuditingEntityListener → AuditingHandler
+    → DateTimeProvider.getNow()          → createdAt / updatedAt
+    → AuditorAware.getCurrentAuditor()   → createdBy / updatedBy
+```
+
+- Missing **`@EnableJpaAuditing` or the listener** leaves all fields null, so NOT NULL inserts fail. A missing `AuditorAware` leaves only the "by" fields null. Without a `DateTimeProvider`, Spring Data falls back to the current system time.
+
+---
+
+### Q: Spring Data auditing vs Hibernate @CreationTimestamp / @UpdateTimestamp?
+- Hibernate's **`@CreationTimestamp` and `@UpdateTimestamp`** only fill **timestamps**, need no configuration and work without Spring Data. They don't record **who** made the change.
+
+- **Spring Data auditing** covers both **who and when**, takes the time from a pluggable `DateTimeProvider` (easy to fix in tests) and gets the user from `AuditorAware`. I use it when user tracking matters, which is usually the case in business apps.
+
+---
+
+### Q: Where does AuditorAware get the user in a background job or Kafka listener?
+- There's **no HTTP request and no security context** there, so `getAuthentication()` is null. A good `AuditorAware` falls back to a **technical user** such as `"system"` or the job name. Otherwise the NOT NULL `created_by` column fails the insert.
+
+- For messages, some teams put the original user into the **message headers** and set a security context for the duration of the handler, so the audit fields show the real initiator.
+
+---
+
+### Q: Why use Instant for audit timestamps?
+- **`Instant`** is a point on the UTC timeline, and it maps cleanly to PostgreSQL **`timestamptz`**. It avoids the time zone mistakes that `LocalDateTime` invites when servers or users are in different zones.
+
+- The API layer can convert it to the user's local time for display. In the database, every audit timestamp stays comparable.
+
+---
+
+### Q: How do you get a complete change history, not just the last change?
+- **Hibernate Envers** adds `@Audited` to entities and records every insert, update and delete in revision tables, with a revision entity that can hold the user and timestamp. You can query an entity **as of a given revision**.
+
+- The alternatives are **database triggers** writing to history tables, or **CDC** tools like Debezium streaming the write-ahead log. Those also capture changes made outside the app.

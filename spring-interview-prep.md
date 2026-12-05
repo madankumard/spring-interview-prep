@@ -222,8 +222,8 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **21.** @Modifying and clearAutomatically
 - [x] **22.** Specifications / Criteria API / Querydsl
 - [x] **23.** Pagination & sorting — Pageable in the API (page/size/sort params), Page vs Slice vs keyset (scroll)
-- [ ] **24.** Custom repository implementations
-- [ ] **25.** Auditing (@CreatedDate, @LastModifiedBy, @EnableJpaAuditing)
+- [x] **24.** Custom repository implementations
+- [x] **25.** Auditing (@CreatedDate, @LastModifiedBy, @EnableJpaAuditing)
 
 **Transactions & concurrency**
 - [ ] ⭐ **26.** How @Transactional works (proxies, self-invocation, checked vs unchecked rollback)
