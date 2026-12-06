@@ -227,7 +227,7 @@ You don't need to do them separately — answering the questions in order covers
 
 **Transactions & concurrency**
 - [x] ⭐ **26.** How @Transactional works (proxies, self-invocation, checked vs unchecked rollback)
-- [ ] ⭐ **27.** Propagation — REQUIRED vs REQUIRES_NEW
+- [x] ⭐ **27.** Propagation — REQUIRED vs REQUIRES_NEW
 - [ ] **28.** Isolation levels and anomalies
 - [ ] **29.** What readOnly = true really does
 - [ ] ⭐ **30.** Optimistic (@Version) vs pessimistic locking

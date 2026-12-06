@@ -16,6 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import com.shoplite.payment.PaymentAttemptService;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 
 class OrderServiceTest {
 
@@ -29,8 +32,9 @@ class OrderServiceTest {
         when(productRepository.findById(1L))
                 .thenReturn(Optional.of(new Product("Mouse", new BigDecimal("19.99"))));
         when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        PaymentAttemptService paymentAttempts = mock(PaymentAttemptService.class);
         OrderService service = new OrderService(orderRepository, productRepository,
-                fakeNotifications, approvingGateway, new SimpleMeterRegistry());
+                fakeNotifications, approvingGateway, paymentAttempts, new SimpleMeterRegistry());
 
         OrderResponse response = service.placeOrder(new PlaceOrderRequest(
                 "bob@shoplite.com",
@@ -42,5 +46,6 @@ class OrderServiceTest {
         assertThat(response.status()).isEqualTo(OrderStatus.PAID);
         assertThat(response.items()).hasSize(1);
         assertThat(sent).singleElement().asString().startsWith("bob@shoplite.com:Order");
+        verify(paymentAttempts).recordApproved(anyString(), any(BigDecimal.class), anyString());
     }
 }

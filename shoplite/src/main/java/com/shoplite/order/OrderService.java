@@ -1,6 +1,7 @@
 package com.shoplite.order;
 
 import com.shoplite.notification.NotificationService;
+import com.shoplite.payment.PaymentAttemptService;
 import com.shoplite.product.Product;
 import com.shoplite.product.ProductNotFoundException;
 import com.shoplite.product.ProductRepository;
@@ -29,17 +30,20 @@ public class OrderService {
     private final ProductRepository productRepository;
     private final NotificationService notificationService;
     private final PaymentGateway paymentGateway;
+    private final PaymentAttemptService paymentAttempts;
     private final Counter ordersPlaced;
 
     public OrderService(OrderRepository orderRepository,
                         ProductRepository productRepository,
                         @Qualifier("emailNotificationService") NotificationService notificationService,
                         PaymentGateway paymentGateway,
+                        PaymentAttemptService paymentAttempts,
                         MeterRegistry meterRegistry) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.notificationService = notificationService;
         this.paymentGateway = paymentGateway;
+        this.paymentAttempts = paymentAttempts;
         this.ordersPlaced = meterRegistry.counter("shoplite.orders.placed");
     }
 
@@ -58,8 +62,17 @@ public class OrderService {
         log.info("Placed order {} with {} items, total {}",
                 saved.getId(), saved.getItems().size(), saved.getTotal());
 
-        String receipt = paymentGateway.charge("ORD-" + saved.getId(), saved.getTotal());
+        String reference = "ORD-" + saved.getId();
+        String receipt;
+        try {
+            receipt = paymentGateway.charge(reference, saved.getTotal());
+        } catch (PaymentDeclinedException ex) {
+            paymentAttempts.recordDeclined(reference, saved.getTotal(), ex.getMessage());
+            throw ex;
+        }
+        paymentAttempts.recordApproved(reference, saved.getTotal(), receipt);
         saved.markPaid();
+
         log.info("Order {} paid: {}", saved.getId(), receipt);
 
         notificationService.send(request.customerEmail(),

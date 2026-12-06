@@ -579,3 +579,64 @@ public OrderResponse placeOrder(PlaceOrderRequest request) throws PaymentDecline
 - Spring recommends annotating **concrete classes or their methods**. Annotations on interfaces work with interface-based JDK proxies and are also detected by CGLIB proxies in recent Spring versions, but class-level annotation is clearer.
 
 - **Private** methods are never transactional, because a proxy can't override them. Since Spring 6, CGLIB proxies support protected and package-private methods too.
+
+## JPA 27 — Propagation — REQUIRED vs REQUIRES_NEW
+
+**Answer:**
+- **Propagation** decides what a `@Transactional` method does when it's called while **another transaction is already running** on the thread. It's the answer to "join the caller's transaction, start my own, or run without one?"
+
+- **`REQUIRED`** is the default. It **joins** the existing transaction if there is one, or starts a new one if not, so everything **commits or rolls back together** as one unit.
+
+- **`REQUIRES_NEW`** **suspends** the caller's transaction and starts a **completely independent** one, with its own `EntityManager` and **its own JDBC connection**. It commits or rolls back on its own, so its work **survives** an outer rollback. The classic use is an **audit or attempt log** that must be kept even when the business operation fails.
+
+**Key points:**
+- **REQUIRED joins**: repository calls and other services called from a transactional method just **participate** in the same transaction. If any part throws a runtime exception, the **whole unit** rolls back.
+```java
+@Transactional                                   // REQUIRED: starts the tx
+public OrderResponse placeOrder(...) {
+    orderRepository.saveAndFlush(order);         // REQUIRED: joins ("Participating in existing transaction")
+}
+```
+
+- **REQUIRES_NEW is independent**: the outer transaction is **paused** while the inner one runs and **commits**. Then the outer one resumes. If the outer transaction later rolls back, the inner commit **stays**.
+```java
+@Service
+public class PaymentAttemptService {
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordDeclined(String reference, BigDecimal amount, String reason) {
+        repository.save(new PaymentAttempt(reference, amount, DECLINED, reason, Instant.now(clock)));
+    }                                            // commits here, even if placeOrder rolls back afterwards
+}
+```
+
+- **It must be a separate bean**: `REQUIRES_NEW` only works when the call goes **through the proxy**. Calling a `REQUIRES_NEW` method on `this` silently **joins** the outer transaction instead (self-invocation, JPA 26).
+
+- **Costs and traps**: each `REQUIRES_NEW` holds a **second connection** while the first is still open. Under load this can **exhaust the pool**, with every thread holding one connection and waiting for another. The inner transaction also **can't see** the outer one's uncommitted rows, and a foreign key to such a row makes the inner insert **wait on the outer lock**, a self-deadlock. Store a plain reference instead of an FK.
+
+- **The other propagation types**, in brief:
+  - **`SUPPORTS`** joins a transaction if one exists and otherwise runs without one.
+  - **`MANDATORY`** throws if no transaction exists.
+  - **`NOT_SUPPORTED`** suspends the current transaction and runs without one.
+  - **`NEVER`** throws if a transaction exists.
+  - **`NESTED`** uses a **savepoint** inside the same transaction. It works with JDBC/`JdbcTemplate`, but not reliably with JPA entity changes.
+
+**Follow-ups:**
+
+### Q: If the outer transaction rolls back, is the REQUIRES_NEW work rolled back too?
+- **No.** The inner transaction already **committed** and is finished, so nothing the outer transaction does can undo it. That's exactly why it's used for audit logs, failed-attempt records and similar data you must keep.
+
+- The reverse is different: if the inner method **throws** and the outer one doesn't catch it, the exception propagates and the **outer** transaction rolls back as well.
+
+---
+
+### Q: What happens if an inner REQUIRED method throws and the outer method catches the exception?
+- Because both share **one physical transaction**, the inner failure marks it **rollback-only**. The outer method continues and tries to commit, and Spring throws **`UnexpectedRollbackException`**, so the "caught" failure still rolls everything back.
+
+- If the inner work is truly optional, run it in **`REQUIRES_NEW`** in another bean, so its failure is isolated and the outer transaction can still commit.
+
+---
+
+### Q: What's the difference between REQUIRES_NEW and NESTED?
+- **`REQUIRES_NEW`** is a **separate physical transaction** on another connection, which commits independently and survives an outer rollback.
+
+- **`NESTED`** is **one physical transaction with a savepoint**. An inner failure rolls back only to the savepoint, but an **outer rollback undoes everything**, including the nested part. With `JpaTransactionManager`, savepoints apply to JDBC operations, so `REQUIRES_NEW` is the common choice in JPA apps.
