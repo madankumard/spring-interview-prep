@@ -104,6 +104,11 @@ public class ProductController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    @PostMapping(path = "/{id}/restock", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ProductResponse restock(@PathVariable Long id, @Valid @RequestBody RestockRequest request) {
+        return ProductResponse.from(productService.restock(id, request.quantity()));
+    }
+
     @PatchMapping(path = "/prices", consumes = MediaType.APPLICATION_JSON_VALUE)
     public List<ProductResponse> updatePrices(@Valid @RequestBody BulkPriceUpdateRequest request) {
         return productService.updatePrices(request.changes()).stream()

@@ -29,8 +29,9 @@ class OrderServiceTest {
         PaymentGateway approvingGateway = (reference, amount) -> "TEST charge " + amount;
         OrderRepository orderRepository = mock(OrderRepository.class);
         ProductRepository productRepository = mock(ProductRepository.class);
-        when(productRepository.findById(1L))
-                .thenReturn(Optional.of(new Product("Mouse", new BigDecimal("19.99"))));
+        Product mouse = new Product("Mouse", new BigDecimal("19.99"));
+        mouse.restock(10);
+        when(productRepository.findForUpdateById(1L)).thenReturn(Optional.of(mouse));
         when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
         PaymentAttemptService paymentAttempts = mock(PaymentAttemptService.class);
         OrderService service = new OrderService(orderRepository, productRepository,
@@ -47,5 +48,6 @@ class OrderServiceTest {
         assertThat(response.items()).hasSize(1);
         assertThat(sent).singleElement().asString().startsWith("bob@shoplite.com:Order");
         verify(paymentAttempts).recordApproved(anyString(), any(BigDecimal.class), anyString());
+        assertThat(mouse.getStockQuantity()).isEqualTo(8);
     }
 }

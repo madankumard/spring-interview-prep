@@ -3,10 +3,12 @@ package com.shoplite.web;
 import com.shoplite.payment.PaymentDeclinedException;
 import com.shoplite.pricing.ExchangeRateUnavailableException;
 import com.shoplite.pricing.UnsupportedCurrencyException;
+import com.shoplite.product.OutOfStockException;
 import com.shoplite.product.ProductNotFoundException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.*;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -38,6 +40,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setType(URI.create("https://api.shoplite.com/problems/payment-declined"));
         problem.setTitle("Payment declined");
         problem.setProperty("reference", ex.getReference());
+        return problem;
+    }
+
+    @ExceptionHandler(OutOfStockException.class)
+    public ProblemDetail handleOutOfStock(OutOfStockException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        problem.setType(URI.create("https://api.shoplite.com/problems/out-of-stock"));
+        problem.setTitle("Out of stock");
+        problem.setProperty("productId", ex.getProductId());
+        problem.setProperty("requested", ex.getRequested());
+        problem.setProperty("available", ex.getAvailable());
+        return problem;
+    }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ProblemDetail handleConcurrentModification(OptimisticLockingFailureException ex) {
+        log.warn("Optimistic locking conflict: {}", ex.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "The resource was changed by someone else. Reload it and try again.");
+        problem.setType(URI.create("https://api.shoplite.com/problems/concurrent-modification"));
+        problem.setTitle("Concurrent modification");
         return problem;
     }
 

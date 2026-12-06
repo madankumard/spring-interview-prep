@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import com.shoplite.payment.PaymentDeclinedException;
@@ -52,9 +53,15 @@ public class OrderService {
         Order order = new Order(request.customerEmail(),
                 request.shippingAddress().toAddress(),
                 request.paymentMethod());
-        for (PlaceOrderRequest.Item line : request.items()) {
-            Product product = productRepository.findById(line.productId())
+
+        List<PlaceOrderRequest.Item> lines = request.items().stream()
+                .sorted(Comparator.comparing(PlaceOrderRequest.Item::productId))
+                .toList();
+
+        for (PlaceOrderRequest.Item line : lines) {
+            Product product = productRepository.findForUpdateById(line.productId())
                     .orElseThrow(() -> new ProductNotFoundException(line.productId()));
+            product.reserveStock(line.quantity());
             order.addItem(new OrderItem(product, line.quantity()));
         }
 

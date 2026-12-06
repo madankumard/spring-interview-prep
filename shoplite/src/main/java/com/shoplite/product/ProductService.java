@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.PredicateSpecification;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -85,10 +86,22 @@ public class ProductService {
     public Optional<Product> replaceProduct(Long id, UpdateProductRequest request) {
         return productRepository.findById(id)
                 .map(product -> {
+                    if (!product.getVersion().equals(request.version())) {
+                        throw new ObjectOptimisticLockingFailureException(Product.class, id);
+                    }
                     product.update(request.name(), request.price());
-                    log.info("Replaced product {}", id);
+                    log.info("Replaced product {} (version {})", id, request.version());
                     return product;
                 });
+    }
+
+    @Transactional
+    public Product restock(Long id, int quantity) {
+        Product product = productRepository.findById(id)
+                .orElseThrow(() -> new ProductNotFoundException(id));
+        product.restock(quantity);
+        log.info("Restocked product {} by {}", id, quantity);
+        return product;
     }
 
     @Transactional

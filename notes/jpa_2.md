@@ -640,3 +640,182 @@ public class PaymentAttemptService {
 - **`REQUIRES_NEW`** is a **separate physical transaction** on another connection, which commits independently and survives an outer rollback.
 
 - **`NESTED`** is **one physical transaction with a savepoint**. An inner failure rolls back only to the savepoint, but an **outer rollback undoes everything**, including the nested part. With `JpaTransactionManager`, savepoints apply to JDBC operations, so `REQUIRES_NEW` is the common choice in JPA apps.
+
+## JPA 28 — Isolation levels and anomalies
+
+**Answer:**
+- The **isolation level** decides how much one transaction can **see of other transactions' changes** while they run concurrently. Higher isolation prevents more **anomalies**, but costs more locking, retries or throughput.
+
+- The SQL standard defines four levels: **READ UNCOMMITTED**, **READ COMMITTED**, **REPEATABLE READ** and **SERIALIZABLE**. Each one prevents more of three classic anomalies: **dirty reads**, **non-repeatable reads** and **phantom reads**.
+
+- In Spring, you set it per method with **`@Transactional(isolation = Isolation.REPEATABLE_READ)`**. The default, `Isolation.DEFAULT`, means "use the **database's default**", which is **READ COMMITTED** in PostgreSQL, Oracle and SQL Server, and REPEATABLE READ in MySQL InnoDB. Most applications keep the default and handle conflicts with **optimistic locking** (JPA 30).
+
+**Key points:**
+- **The three anomalies:**
+  - **Dirty read**: you read data another transaction **hasn't committed yet**, and it may roll back.
+  - **Non-repeatable read**: you read the **same row twice** and get different values, because someone committed an update in between.
+  - **Phantom read**: you run the **same query twice** and get **new or missing rows**, because someone inserted or deleted matching rows.
+
+- **Which level prevents what (SQL standard):**
+```
+                     dirty read   non-repeatable read   phantom read
+READ UNCOMMITTED        yes              yes                yes
+READ COMMITTED          no               yes                yes
+REPEATABLE READ         no               no                 yes
+SERIALIZABLE            no               no                 no
+```
+
+- **Setting it in Spring**: the isolation level is applied when the **transaction starts**, so it only matters on the method that **begins** the transaction. A `REQUIRED` method that joins an existing transaction can't change its isolation.
+```java
+@Transactional(isolation = Isolation.REPEATABLE_READ)
+public SalesReport monthlyReport(YearMonth month) {
+    // several queries that must all see the same consistent snapshot
+}
+```
+
+- **PostgreSQL specifics**: PostgreSQL uses **MVCC** (each transaction reads a snapshot instead of taking read locks), so **READ UNCOMMITTED behaves like READ COMMITTED**, and dirty reads never happen. Its REPEATABLE READ is **snapshot isolation**, which also prevents phantoms. If you update a row someone else changed meanwhile, the database aborts with **"could not serialize access due to concurrent update"** instead of blocking.
+
+- **Higher isolation means retries**: under REPEATABLE READ or SERIALIZABLE, conflicts end in a **serialization failure** (SQLSTATE `40001`). Spring surfaces it as a **`ConcurrencyFailureException`** subtype, typically `CannotAcquireLockException`. The application must **retry the whole transaction**, for example with Spring's `@Retryable`.
+
+- **Lost update** is the anomaly that matters most in practice. Two users read the same stock, both subtract, and the second write silently **overwrites** the first. READ COMMITTED doesn't prevent it. The usual fixes are **`@Version` optimistic locking**, a **`SELECT ... FOR UPDATE`** pessimistic lock, or an atomic `UPDATE ... SET stock = stock - :qty`.
+
+**Follow-ups:**
+
+### Q: Which isolation level do you use in production, and why?
+- Usually the **database default, READ COMMITTED**, because it's fast, never blocks readers, and avoids dirty reads. Real conflicts like two people buying the last item are handled **explicitly** with optimistic locking (`@Version`) or a targeted pessimistic lock, not by raising the isolation for everything.
+
+- REPEATABLE READ is used for **reports or calculations** that run several queries and need **one consistent snapshot**. SERIALIZABLE is reserved for rare invariants that span many rows, and it always comes with a **retry** strategy.
+
+---
+
+### Q: Why doesn't my isolation setting take effect?
+- Isolation applies only when a **new transaction begins**. If the method **joins** an outer transaction (REQUIRED), the outer transaction's level wins, and the inner setting is ignored. Spring can reject the mismatch if `validateExistingTransaction` is enabled on the transaction manager.
+
+- The usual proxy rules also apply: a **self-invoked** or private method gets no transaction at all, so no isolation is set.
+
+---
+
+### Q: What's the difference between isolation and locking?
+- **Isolation** is the database-wide rule for what concurrent transactions can **see**, set once per transaction. **Locking** is an **explicit, targeted** choice on specific rows, such as `@Version` checks or `SELECT ... FOR UPDATE` via `@Lock(PESSIMISTIC_WRITE)`.
+
+- In practice, you keep the default isolation and **add locking only where a real conflict exists**, which is cheaper than making every transaction stricter.
+
+## JPA 29 — What readOnly = true really does
+
+**Answer:**
+- `@Transactional(readOnly = true)` is a **hint and optimization** for transactions that only read. With JPA and Hibernate, Spring uses it to **skip flushing and dirty checking**, so Hibernate doesn't keep **snapshot copies** of loaded entities. That saves memory and CPU on large reads.
+
+- Spring also calls **`Connection.setReadOnly(true)`** on the JDBC connection. The PostgreSQL driver turns that into a **read-only database transaction**, so a write statement fails with **"cannot execute UPDATE in a read-only transaction"**.
+
+- It's **not a security feature**. If the method **joins an existing read-write transaction**, the flag is ignored. The common pattern is **class-level `@Transactional(readOnly = true)`** on a service, with plain `@Transactional` on the write methods, which is exactly what Spring Data's `SimpleJpaRepository` does.
+
+**Key points:**
+- **What Spring does with Hibernate** when a read-only transaction starts:
+  - It sets the session's **flush mode to `MANUAL`**, so changes to entities are **never flushed** automatically at commit.
+  - It marks the session **default read-only**, so loaded entities get **no snapshot**, and dirty checking is skipped entirely.
+  - It sets the JDBC connection **read-only**, which the database and driver can use for optimizations or enforcement.
+
+- **Changes to entities are silently dropped**: modifying a managed entity inside a read-only transaction produces **no UPDATE and no error**, which can surprise people.
+```java
+@Transactional(readOnly = true)
+public void renameByMistake(Long id) {
+    productRepository.findById(id).orElseThrow().setName("New name");   // no UPDATE: never flushed
+}
+```
+
+- **The service pattern**: read-only by default at class level, overridden for write methods. Method-level annotations **win** over class-level ones.
+```java
+@Service
+@Transactional(readOnly = true)
+public class OrderService {
+    public Optional<OrderResponse> findOrder(Long id) { ... }     // read-only tx
+    @Transactional
+    public OrderResponse placeOrder(PlaceOrderRequest r) { ... }  // read-write tx
+}
+```
+
+- **Only the outer transaction counts**: a read-only method called from inside a read-write transaction (REQUIRED) **joins** it, and its `readOnly` flag is ignored. The reverse, a write method called from a read-only transaction, joins the read-only one. Its flushes are then skipped, or the database rejects them.
+
+- **Read replicas**: because the flag reaches the connection layer, it's the usual signal for **routing reads to a replica**. You combine an `AbstractRoutingDataSource` that checks `TransactionSynchronizationManager.isCurrentTransactionReadOnly()` with a **`LazyConnectionDataSourceProxy`**, so the connection is picked after the transaction settings are known.
+
+**Follow-ups:**
+
+### Q: Is readOnly = true faster? Should every query method use it?
+- Yes for JPA reads, because Hibernate skips **snapshots, dirty checking and the flush** at commit. The gain is biggest when a transaction loads **many entities**. For small lookups the difference is minor, but it costs nothing and documents intent.
+
+- That's why `SimpleJpaRepository` marks its read methods read-only, and why a class-level `@Transactional(readOnly = true)` on services is a widely used default.
+
+---
+
+### Q: Does readOnly = true prevent writes?
+- **Not reliably.** Entity changes are simply **not flushed**, so no error is raised. A native or `@Modifying` query is sent to the database, and only PostgreSQL's read-only transaction mode rejects it, with "cannot execute UPDATE in a read-only transaction".
+
+- If the method joins an outer **read-write** transaction, the flag has **no effect at all**. Writes should be prevented by **design and permissions**, not by this flag.
+
+---
+
+### Q: Do you need a transaction at all for read-only methods?
+- Without one, each repository call opens its **own short transaction**, and lazy associations fail with **`LazyInitializationException`** once the call returns, because `open-in-view` is off.
+
+- A read-only transaction around the whole service method gives **one consistent `EntityManager`** for all queries and lazy loading, with the read-only optimizations on top.
+
+## JPA 30 — Optimistic (@Version) vs pessimistic locking
+
+**Answer:**
+- Both prevent the **lost update** problem. Two transactions read the same row, both change it, and the second write silently **overwrites** the first. They differ in **when** the conflict is handled: optimistic locking **detects** it at write time, while pessimistic locking **prevents** it by locking the row when it's read.
+
+- **Optimistic locking** uses a **`@Version`** column. Every UPDATE runs as `... where id = ? and version = ?` and increments the version. If another transaction changed the row first, **0 rows** match, and Spring throws **`ObjectOptimisticLockingFailureException`**. No database locks are held, so it scales well when conflicts are **rare**.
+
+- **Pessimistic locking** uses **`@Lock(LockModeType.PESSIMISTIC_WRITE)`**, which issues **`SELECT ... FOR UPDATE`**. Other transactions that want the same row **wait** until the lock holder commits. It suits **hot rows with frequent conflicts**, like stock counters, where retrying would fail too often.
+
+**Key points:**
+- **`@Version` is all you need for optimistic locking**: Hibernate adds the version check to every UPDATE and DELETE automatically, and bumps the value.
+```java
+@Version
+private Long version;
+// update products set name=?, price=?, version=? where id=? and version=?
+```
+
+- **Across HTTP requests, compare the version yourself**: the entity is **reloaded** in each request, so the client must send the version it saw, and the service rejects a stale one. You can't just set the version field, because JPA ignores manual changes to it. REST APIs often carry it as an **ETag / `If-Match`** header.
+```java
+if (!product.getVersion().equals(request.version())) {
+    throw new ObjectOptimisticLockingFailureException(Product.class, id);   // → 409 Conflict
+}
+```
+
+- **Pessimistic lock with Spring Data**: put `@Lock` on a repository method. It must run **inside a transaction**, and the lock is held **until commit or rollback**.
+```java
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+Optional<Product> findForUpdateById(Long id);
+// select ... from products where id=? for no key update   (Hibernate's PostgreSQL form of FOR UPDATE)
+```
+
+- **Pessimistic risks**:
+  - **Waiting threads** hold connections, so keep locked transactions **short**, with no remote calls inside.
+  - **Deadlocks** happen when two transactions lock rows in **different orders**. Lock rows in a **consistent order**, for example sorted by id.
+  - Set a **lock timeout** with the `jakarta.persistence.lock.timeout` query hint, or fail fast with **`NOWAIT` / `SKIP LOCKED`**.
+
+- **Handling optimistic failures**: return **409 Conflict** so the client reloads and retries. For **automatic** retries, retry the **whole transaction** from a fresh read, not just the save, for example with `@Retryable` around the service call.
+
+- **Bulk JPQL updates skip the version**: `update Product p set p.price = ...` doesn't touch `version` unless you write `update versioned Product ...` or set it yourself. Concurrent editors won't notice the change.
+
+**Follow-ups:**
+
+### Q: When do you choose optimistic and when pessimistic?
+- **Optimistic** is the default choice for most business data, like profiles, product details or orders being edited, where conflicts are **rare**. It holds no locks, works across long user "think time" between GET and PUT, and costs only an occasional retry.
+
+- **Pessimistic** is for **short, high-contention** operations on a few rows, like decrementing stock or a balance, where conflicts are **likely** and failing and retrying would waste work. It can't span user think time, because locks only live as long as one transaction.
+
+---
+
+### Q: What exception do you get, and how do you handle it?
+- Hibernate throws `StaleObjectStateException` or JPA's `OptimisticLockException`, and Spring translates it to **`ObjectOptimisticLockingFailureException`**, a subclass of `OptimisticLockingFailureException`. It usually appears at **flush or commit**, not at the line that changed the entity.
+
+- In a REST API, map it to **409 Conflict** with a message to reload. For background jobs, **retry** the whole transactional method a few times. For pessimistic lock timeouts, Spring throws a **`PessimisticLockingFailureException`** subtype, such as `CannotAcquireLockException`.
+
+---
+
+### Q: Can you use both on the same entity?
+- Yes, and it's common: `@Version` protects all updates by default, and a **pessimistic lock** is added only on hot paths like stock reservation. The locked transaction still **increments the version**, so a concurrent editor with an old version correctly gets a conflict.
+
+- Without any lock, an **atomic UPDATE** like `update Product p set p.stockQuantity = p.stockQuantity - :qty where p.id = :id and p.stockQuantity >= :qty` is another safe option for simple counters. It returns 0 when stock is insufficient.

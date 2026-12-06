@@ -27,6 +27,9 @@ public class Product extends AuditableEntity {
     @Column(name = "stock_quantity", nullable = false)
     private int stockQuantity;
 
+    @Version
+    private Long version;
+
     protected Product() {}
 
     public Product(String name, BigDecimal price) {
@@ -41,6 +44,24 @@ public class Product extends AuditableEntity {
 
     public void changePrice(BigDecimal price) {
         this.price = price;
+    }
+
+    public void restock(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("Restock quantity must be positive");
+        }
+        this.stockQuantity += quantity;
+    }
+
+    public void reserveStock(int quantity) {
+        if (quantity > stockQuantity) {
+            throw new OutOfStockException(id, quantity, stockQuantity);
+        }
+        this.stockQuantity -= quantity;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 
     public Long getId() {

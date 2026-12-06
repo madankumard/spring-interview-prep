@@ -10,5 +10,6 @@ import java.math.BigDecimal;
 
 public record UpdateProductRequest(
         @NotBlank @Size(max = 100) @NoHtml String name,
-        @NotNull @Positive BigDecimal price) {
+        @NotNull @Positive BigDecimal price,
+        @NotNull Long version) {
 }
