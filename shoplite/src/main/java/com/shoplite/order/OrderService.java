@@ -10,6 +10,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -29,23 +30,20 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
-    private final NotificationService notificationService;
     private final PaymentGateway paymentGateway;
     private final PaymentAttemptService paymentAttempts;
-    private final Counter ordersPlaced;
+    private final ApplicationEventPublisher events;
 
     public OrderService(OrderRepository orderRepository,
                         ProductRepository productRepository,
-                        @Qualifier("emailNotificationService") NotificationService notificationService,
                         PaymentGateway paymentGateway,
                         PaymentAttemptService paymentAttempts,
-                        MeterRegistry meterRegistry) {
+                        ApplicationEventPublisher events) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
-        this.notificationService = notificationService;
         this.paymentGateway = paymentGateway;
         this.paymentAttempts = paymentAttempts;
-        this.ordersPlaced = meterRegistry.counter("shoplite.orders.placed");
+        this.events = events;
     }
 
     @Transactional(rollbackFor = PaymentDeclinedException.class)
@@ -81,10 +79,7 @@ public class OrderService {
         saved.markPaid();
 
         log.info("Order {} paid: {}", saved.getId(), receipt);
-
-        notificationService.send(request.customerEmail(),
-                "Order " + saved.getId() + " paid, total " + saved.getTotal());
-        ordersPlaced.increment();
+        events.publishEvent(new OrderPaidEvent(saved.getId(), saved.getCustomerEmail(), saved.getTotal()));
         return OrderResponse.from(saved);
     }
 

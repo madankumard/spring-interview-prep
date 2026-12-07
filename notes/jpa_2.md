@@ -819,3 +819,62 @@ Optional<Product> findForUpdateById(Long id);
 - Yes, and it's common: `@Version` protects all updates by default, and a **pessimistic lock** is added only on hot paths like stock reservation. The locked transaction still **increments the version**, so a concurrent editor with an old version correctly gets a conflict.
 
 - Without any lock, an **atomic UPDATE** like `update Product p set p.stockQuantity = p.stockQuantity - :qty where p.id = :id and p.stockQuantity >= :qty` is another safe option for simple counters. It returns 0 when stock is insufficient.
+
+## JPA 31 — ApplicationEvent, @EventListener, @TransactionalEventListener (run after commit)
+
+**Answer:**
+- Spring has a built-in **in-process event bus**. A service publishes an event with **`ApplicationEventPublisher.publishEvent(...)`**, and any bean method annotated with **`@EventListener`** that accepts that event type is called. This **decouples** the publisher from the side effects: `OrderService` doesn't need to know about email, metrics or search indexing.
+
+- A plain `@EventListener` runs **immediately and synchronously**, on the same thread and **inside the publisher's transaction**. So an email could be sent for an order that **rolls back** a moment later.
+
+- **`@TransactionalEventListener`** delays the listener until a **transaction phase**, by default **`AFTER_COMMIT`**. Side effects like emails, messages or cache updates then happen **only if the data was really saved**. That's the standard fix for "notified about an order that doesn't exist".
+
+**Key points:**
+- **Events are plain objects**: since Spring 4.2, any object can be an event, and a **record** is the usual choice. Extending `ApplicationEvent` is no longer needed.
+```java
+public record OrderPaidEvent(Long orderId, String customerEmail, BigDecimal total) {}
+
+events.publishEvent(new OrderPaidEvent(saved.getId(), saved.getCustomerEmail(), saved.getTotal()));
+```
+
+- **The transaction phases** are `AFTER_COMMIT` (the default), `AFTER_ROLLBACK`, `AFTER_COMPLETION` (either outcome) and **`BEFORE_COMMIT`**. `BEFORE_COMMIT` still runs inside the transaction, which is useful for last-moment writes that must commit together.
+```java
+@TransactionalEventListener                         // AFTER_COMMIT: only for committed orders
+public void onOrderPaid(OrderPaidEvent event) {
+    notificationService.send(event.customerEmail(), "Order " + event.orderId() + " paid");
+}
+```
+
+- **No transaction means no call**: if the event is published **outside a transaction**, a `@TransactionalEventListener` is **silently skipped**. Set **`fallbackExecution = true`** if it should run anyway.
+
+- **Writing to the database after commit**: in `AFTER_COMMIT` the transaction is finished, but its resources are still bound to the thread. Plain repository writes **won't be committed**. Use **`@Transactional(propagation = REQUIRES_NEW)`** on the listener, or make it `@Async` so it runs in its own transaction on another thread.
+
+- **Make slow listeners async**: listeners run on the **request thread** by default, so a slow email would delay the HTTP response. Add **`@Async`** together with **`@EnableAsync`**, and Spring Boot's auto-configured `applicationTaskExecutor` runs them on `task-N` threads. Exceptions in async listeners **don't reach the caller**, so log or retry them.
+```java
+@Async
+@TransactionalEventListener
+public void onOrderPaid(OrderPaidEvent event) { ... }   // runs on task-1 after commit
+```
+
+- **In-memory events are lost on a crash**: if the app dies right after commit, the after-commit listener never runs. When delivery **must** happen, for example a message to another service, use the **transactional outbox pattern**: save the event row in the same transaction and publish it from a relay. Spring Modulith's **event publication registry** does this.
+
+**Follow-ups:**
+
+### Q: What's the difference between @EventListener and @TransactionalEventListener?
+- **`@EventListener`** runs **right away** during `publishEvent`, inside the caller's transaction. If it throws, the exception propagates to the publisher and can **roll back** its transaction, which suits validations or work that must be atomic with the business change.
+
+- **`@TransactionalEventListener`** is **queued** and runs at a transaction phase, usually **after commit**. An exception there **can't roll back** the already committed data, so it suits side effects like notifications, cache eviction and outgoing messages.
+
+---
+
+### Q: Are Spring events synchronous or asynchronous?
+- **Synchronous by default**: `publishEvent` calls every listener **on the same thread** before returning. A transactional listener runs on the same thread at commit time.
+
+- They become asynchronous with **`@Async`** on the listener plus **`@EnableAsync`**, or by configuring the event multicaster with an executor. Async listeners lose the caller's **thread-bound context**, such as the transaction, security context and MDC log fields, unless you propagate it.
+
+---
+
+### Q: Why not just call the notification service directly after save?
+- Inside a `@Transactional` method, "after save" is still **before commit**. The commit can still fail, for example on a constraint violation, an optimistic lock conflict or a flush error, and then the email has already gone out.
+
+- Events also keep `OrderService` **focused**: new reactions like analytics, a loyalty update or a search index are added as **new listeners**, without changing the order code. That's the open/closed principle at the module level.

@@ -231,7 +231,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **28.** Isolation levels and anomalies
 - [x] **29.** What readOnly = true really does
 - [x] ⭐ **30.** Optimistic (@Version) vs pessimistic locking
-- [ ] **31.** ApplicationEvent, @EventListener, @TransactionalEventListener (run after commit)
+- [x] **31.** ApplicationEvent, @EventListener, @TransactionalEventListener (run after commit)
 
 **Production & testing**
 - [ ] **32.** HikariCP connection pooling
