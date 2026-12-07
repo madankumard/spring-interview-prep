@@ -1,8 +1,10 @@
 package com.shoplite;
 
 import com.shoplite.order.OrderService;
+import com.shoplite.payment.PaymentGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
@@ -29,5 +31,17 @@ public class BeanInspector implements CommandLineRunner {
         log.info("Same instance (singleton): {}", a == b);
 
         log.info("Clock bean: {}", context.getBean("clock"));
+        logProxy("orderService", a);
+        logProxy("paymentGateway", context.getBean(PaymentGateway.class));
+    }
+
+    private void logProxy(String name, Object bean) {
+        log.info("PROXY {}: class={}, aop={}, jdk={}, cglib={}, target={}",
+                name,
+                bean.getClass().getName(),
+                AopUtils.isAopProxy(bean),
+                AopUtils.isJdkDynamicProxy(bean),
+                AopUtils.isCglibProxy(bean),
+                AopUtils.getTargetClass(bean).getSimpleName());
     }
 }

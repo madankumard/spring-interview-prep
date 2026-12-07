@@ -127,3 +127,61 @@ public Object time(ProceedingJoinPoint pjp) throws Throwable {
 - Yes. Each `proceed()` call runs the target method again, and that's how retry logic works: catch the exception and call `proceed()` again, up to a limit. Spring's **`@Retryable`** is built on exactly this idea.
 
 - Be careful with **non-idempotent** methods such as `placeOrder`. Retrying a call that already charged the card would charge it twice.
+
+## AOP 3 — How Spring AOP works internally — JDK proxy vs CGLIB
+
+**Answer:**
+- At startup, Spring checks every bean against the pointcuts of all aspects, including the built-in ones behind `@Transactional` and `@Async`. When a bean matches, Spring **wraps it in a proxy** and registers the **proxy** in the context instead of the original object. Every other bean that injects it gets the proxy, so each call goes through the proxy's advice chain first and then reaches the real object.
+
+- Spring can build that proxy in two ways. A **JDK dynamic proxy** is a generated class that **implements the bean's interfaces**, and **CGLIB** generates a **subclass** of the bean's class that overrides its methods.
+
+- **Spring Boot uses CGLIB by default** (`spring.aop.proxy-target-class=true`), even when the bean has an interface. Plain Spring Framework uses a JDK proxy when there's an interface and falls back to CGLIB only when there isn't one.
+
+**Key points:**
+- **Where proxies get created**: Spring uses a special **`BeanPostProcessor`**, a hook that can modify or replace each bean right after it's initialized. After `OrderService` is created and its dependencies are injected, this post-processor sees that `OrderService` has `@Transactional` methods and matches `OrderAuditAspect`'s pointcut, so it returns a proxy instead. That's why `OrderController` receives `OrderService$$SpringCGLIB$$0` and not `OrderService` itself.
+
+- **JDK dynamic proxy**: it's built into the JDK (`java.lang.reflect.Proxy`) and creates a class like `jdk.proxy2.$Proxy87` that **implements the interface only**. It's **not** a subclass of the bean's class, so it can only be injected **by the interface type**. If `FakePaymentGateway` were JDK-proxied, injecting `PaymentGateway` would work, but injecting `FakePaymentGateway` would fail.
+```java
+PaymentGateway gateway = ctx.getBean(PaymentGateway.class);          // OK — proxy implements the interface
+FakePaymentGateway fake = ctx.getBean("fakePaymentGateway", FakePaymentGateway.class);
+// BeanNotOfRequiredTypeException: ... but was actually of type 'jdk.proxy2.$Proxy87'
+```
+
+- **CGLIB proxy**: Spring generates a **subclass at runtime** (`OrderService$$SpringCGLIB$$0`) that overrides each method to run the advice and then call the real bean. CGLIB is repackaged inside `spring-core`, so it needs no extra dependency. Because the proxy **is an `OrderService`**, it can be injected by the class type or by the interface type.
+
+- **CGLIB limits come from subclassing**: it **can't proxy a `final` class**, because a final class can't be subclassed, so the app fails at startup. It **can't override `final`, `private` or `static` methods** either, so those methods run **without any advice**, silently. This is why `@Transactional` on a `private` method does nothing (AOP 4).
+
+- **Why Boot defaults to CGLIB**: with JDK proxies, injecting a bean by its **concrete class** fails at runtime, and that confused many developers. CGLIB works for both styles of injection, so Boot 2.0 made it the default. You can switch back with `spring.aop.proxy-target-class=false`, but there's rarely a reason to.
+```yaml
+spring:
+  aop:
+    proxy-target-class: false   # JDK proxies for beans with interfaces; CGLIB only when there is no interface
+```
+
+- **Checking at runtime**: **`AopUtils`** tells you whether a bean is a proxy and which kind it is, and `AopUtils.getTargetClass` returns the real class behind it. In the debugger you can also simply look at the injected field's class name.
+```java
+AopUtils.isAopProxy(bean);        // true for both kinds
+AopUtils.isCglibProxy(bean);      // OrderService$$SpringCGLIB$$0
+AopUtils.isJdkDynamicProxy(bean); // jdk.proxy2.$Proxy87
+```
+
+**Follow-ups:**
+
+### Q: Why does OrderService stay a CGLIB proxy even with proxy-target-class=false?
+- `OrderService` doesn't implement any interface, and a JDK proxy can only implement interfaces. So Spring has no choice and **falls back to CGLIB** for it.
+
+- The `proxy-target-class=false` setting only changes beans that **do** have interfaces, such as `FakePaymentGateway implements PaymentGateway`.
+
+---
+
+### Q: Is the bean's constructor called twice with CGLIB?
+- Not anymore. Old CGLIB proxies called the constructor once for the real bean and again for the proxy subclass. Since **Spring 4**, Spring creates the proxy instance with **Objenesis**, a library that creates objects **without calling the constructor**.
+
+- So constructor injection and the logic inside constructors run only once, for the real bean. The proxy's own fields stay empty, because it **delegates** every call to the real bean.
+
+---
+
+### Q: Does a proxy affect performance?
+- Each call through a proxy adds a small overhead for the advice chain, but it's **microseconds**. That's negligible compared to a database query or an HTTP call, which is what services usually do.
+
+- The real cost is in **behavior** rather than speed. Calls that skip the proxy, like self-invocation or `private` methods, silently lose `@Transactional`, `@Async` and your aspects.

@@ -16,6 +16,10 @@ public class OrderAuditAspect {
     void placeOrder() {
     }
 
+    @Pointcut("execution(* com.shoplite.payment.PaymentGateway.charge(..))")
+    void paymentCharge() {
+    }
+
     @Before("placeOrder() && args(request)")
     public void auditAttempt(JoinPoint joinPoint, PlaceOrderRequest request) {
         log.info("AUDIT {} attempt: customer={}, lines={}",
@@ -29,8 +33,14 @@ public class OrderAuditAspect {
                 order.id(), order.customerEmail(), order.total(), order.status());
     }
 
+    @AfterReturning(pointcut = "paymentCharge()", returning = "receipt")
+    public void auditCharge(JoinPoint joinPoint, String receipt) {
+        log.info("AUDIT charge via {}: {}",
+                joinPoint.getTarget().getClass().getSimpleName(), receipt);
+    }
+
     @AfterThrowing(pointcut = "placeOrder()", throwing = "ex")
-    public void auditFailure(JoinPoint joinPoint,Exception ex) {
+    public void auditFailure(JoinPoint joinPoint, Exception ex) {
         log.warn("AUDIT {} failed: {} - {}",
                 joinPoint.getSignature().toShortString(),
                 ex.getClass().getSimpleName(), ex.getMessage());
