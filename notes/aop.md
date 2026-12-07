@@ -185,3 +185,139 @@ AopUtils.isJdkDynamicProxy(bean); // jdk.proxy2.$Proxy87
 - Each call through a proxy adds a small overhead for the advice chain, but it's **microseconds**. That's negligible compared to a database query or an HTTP call, which is what services usually do.
 
 - The real cost is in **behavior** rather than speed. Calls that skip the proxy, like self-invocation or `private` methods, silently lose `@Transactional`, `@Async` and your aspects.
+
+## AOP 4 — Self-invocation problem and final/private/static limits — why they bypass @Transactional/@Async, and fixes
+
+**Answer:**
+- Spring AOP only works on calls that **go through the proxy**. When a method calls another method of the **same class** with `this.method()`, the call goes straight to the **target object**, not to the proxy. So no advice runs, and that means no `@Transactional`, no `@Async`, no `@Cacheable` and none of my own aspects. This is called the **self-invocation problem**.
+
+- **`final`, `private` and `static` methods** have the same result for a different reason. A CGLIB proxy is a **subclass**, and a subclass **can't override** these methods, so a call to them always runs the original code with no advice. Spring doesn't report an error, so the annotation is **silently ignored**.
+
+- The cleanest fix is to **move the method into a separate bean** and inject that bean, so the call goes through its proxy. Other options are **self-injection** with `@Lazy`, **`AopContext.currentProxy()`**, **programmatic** code like `TransactionTemplate`, or switching to **AspectJ weaving**, which doesn't use proxies at all.
+
+**Key points:**
+- **Why `this` skips the proxy**: the proxy only sits **in front of** the bean, between the caller and the target. `OrderController` holds the proxy, so its call to `orderService.placeOrder()` passes through the advice chain. But inside `OrderService`, `this` points to the **real object**, not the proxy, so an internal call never goes back out through it.
+```java
+@Service
+@Transactional(readOnly = true)                 // class-level default for every public method
+public class OrderService {
+
+    public List<OrderResponse> placeAll(List<PlaceOrderRequest> requests) throws PaymentDeclinedException {
+        List<OrderResponse> placed = new ArrayList<>();
+        for (PlaceOrderRequest request : requests) {
+            placed.add(placeOrder(request));    // ❌ same as this.placeOrder(...) — proxy skipped
+        }
+        return placed;
+    }
+
+    @Transactional(rollbackFor = PaymentDeclinedException.class)
+    public OrderResponse placeOrder(PlaceOrderRequest request) throws PaymentDeclinedException { ... }
+}
+```
+
+- **What actually happens in that example**: the controller calls `placeAll` **through the proxy**, so `placeAll` gets the **class-level read-only transaction**. The internal `placeOrder(request)` call skips the proxy, so `placeOrder`'s own `@Transactional(rollbackFor = ...)` is **ignored**, and its INSERTs run inside the read-only transaction. On PostgreSQL that fails with `cannot execute INSERT in a read-only transaction`. Without the class-level annotation, there would be **no transaction at all**. Either way, the method-level settings and `OrderAuditAspect`'s advice never apply.
+
+- **Unqualified calls are self-calls too**: writing `placeOrder(request)` without `this.` is exactly the same as `this.placeOrder(request)`, because the compiler adds the `this`. The same goes for method references and lambdas like `this::placeOrder` or `r -> placeOrder(r)`. The only thing that matters is whether you call through **`this`** (the target) or through an **injected reference** (the proxy).
+
+- **It affects every proxy-based feature, not only transactions**: if `placeAll` called `placeOrder` internally, `OrderAuditAspect` wouldn't log `AUDIT ... attempt`, and `placeOrder`'s own `@Transactional(rollbackFor = PaymentDeclinedException.class)` wouldn't apply. A self-invoked **`@Async`** method runs **synchronously on the caller's thread**, and a self-invoked **`@Cacheable`** method **always runs** and never reads the cache.
+
+- **`final` / `private` / `static` limits**: CGLIB generates `OrderService$$SpringCGLIB$$0` as a subclass, and Java doesn't allow a subclass to override `private`, `final` or `static` methods. A **`final` class** goes further: Spring can't create the subclass at all, so startup **fails** whenever the class needs a proxy. JDK proxies have a similar limit, because they only intercept **interface methods**.
+```java
+@Transactional private void markPaid(Order o) { ... }   // ❌ private — never intercepted
+@Transactional public final void cancel(Long id) { ... } // ❌ final — proxy can't override it
+```
+
+- **Fix 1 — move the method to a separate bean (preferred)**: put the batch logic in a different class that injects `OrderService`. Then every call goes through `OrderService`'s proxy. This is also the **cleanest design**, because each class has one job. ShopLite already does this: `OrderService` calls `PaymentAttemptService.recordDeclined(...)`, which is a separate bean, so its `REQUIRES_NEW` transaction actually works.
+```java
+@Service
+public class BulkOrderService {
+    private final OrderService orderService;               // the proxy
+    public List<OrderResponse> placeAll(List<PlaceOrderRequest> requests) throws PaymentDeclinedException {
+        List<OrderResponse> placed = new ArrayList<>();
+        for (PlaceOrderRequest request : requests) {
+            placed.add(orderService.placeOrder(request));  // ✅ through the proxy — own tx per order
+        }
+        return placed;
+    }
+}
+```
+
+- **Fix 2 — call the proxy from inside the class**: you can inject the bean into itself with **`@Lazy`**, so Spring injects a lazy proxy and the circular dependency doesn't fail. Or you can enable **`@EnableAspectJAutoProxy(exposeProxy = true)`** and call **`((OrderService) AopContext.currentProxy()).placeOrder(r)`**. Both work, but they make the code depend on Spring's internals, so I use them only when splitting the class really doesn't make sense.
+
+- **Fix 3 — avoid the proxy**: for transactions, **`TransactionTemplate`** lets you start a transaction in code exactly where you need it, so no proxy is involved. **AspectJ compile-time or load-time weaving** changes the bytecode of the class itself, so even self-calls and `private` methods are advised. It's rarely used, because it needs an extra compiler or JVM agent (AOP 8).
+
+**Follow-ups:**
+
+### Q: How do you notice this bug in a real project?
+- The method **works but behaves wrongly**: data isn't rolled back after an exception, an `@Async` method blocks the request thread, or the cache never gets hit. There's no error message, because Spring simply never intercepted the call.
+
+- To check it, enable `logging.level.org.springframework.orm.jpa.JpaTransactionManager=DEBUG` and look for `Creating new transaction` when the method is called. You can also put a breakpoint inside the method and look at the stack trace: if there's no `CglibAopProxy` or `TransactionInterceptor` frame, the proxy was skipped.
+
+---
+
+### Q: Does @Transactional work on a protected or package-private method?
+- Since **Spring 6**, yes, with CGLIB proxies (Boot's default), because a subclass can override `protected` and package-private methods. Before Spring 6, `@Transactional` was only applied to `public` methods.
+
+- **`private`** methods are still never intercepted, because no subclass can override them. In practice I keep transactional methods `public`, so it's obvious that they're part of the bean's API.
+
+---
+
+### Q: Why is splitting into a separate bean better than self-injection?
+- Self-injection and `AopContext.currentProxy()` work, but they hide a **circular dependency** and tie the business code to Spring's proxy mechanism. A new developer could also easily remove the "strange" self-reference without understanding why it's there.
+
+- Splitting the class removes the problem for good and usually improves the design. Something like "place many orders" is a **different responsibility** from "place one order" anyway.
+
+## AOP 5 — Spring features built on AOP (@Transactional, @Cacheable, @Async, @PreAuthorize, @Retryable)
+
+**Answer:**
+- Many of Spring's most-used annotations are **ready-made aspects**. You put an annotation on a method, Spring wraps the bean in a **proxy**, and an **interceptor** inside that proxy runs the extra logic around the call. The interceptor is simply a built-in `@Around` advice.
+
+- The main ones are **`@Transactional`** (begin and commit or roll back a transaction), **`@Cacheable`** (return a cached result instead of calling the method), **`@Async`** (run the method on another thread), **`@PreAuthorize`** (check permissions before the call) and **`@Retryable`** (call the method again when it fails).
+
+- Because all of them are proxy-based, they share the **same limits** as my own aspects: they don't work on **self-invocation** or on **`private`/`final`** methods (AOP 4). Most of them also need an **`@Enable...`** annotation to switch on.
+
+**Key points:**
+- **`@Transactional`** → **`TransactionInterceptor`**: it begins a transaction before the method and commits after it, or rolls back on a `RuntimeException`. Spring Boot **enables it automatically** when a `DataSource` or JPA is on the classpath, so you don't need `@EnableTransactionManagement`. In ShopLite, `OrderService.placeOrder` runs in one transaction this way (JPA 26).
+
+- **`@Cacheable`** → **`CacheInterceptor`**: before the call, it builds a **key** from the arguments and looks it up in the cache. On a **hit** the method doesn't run at all, and on a **miss** it runs and the result is stored. It needs **`@EnableCaching`**, and the related annotations are `@CachePut` (always run and update the cache) and `@CacheEvict` (remove an entry).
+```java
+@Cacheable(cacheNames = "products", key = "#id")
+public Product getProduct(Long id) { ... }        // 2nd call with the same id → no SQL
+```
+
+- **`@Async`** → **`AsyncExecutionInterceptor`**: instead of running the method, the proxy **submits it to a thread pool** and immediately returns to the caller, with `void` or a `CompletableFuture`. It needs **`@EnableAsync`**. ShopLite's `OrderNotificationListener` uses `@Async` together with `@TransactionalEventListener`, so the email is sent on a separate thread **after the order commits**.
+
+- **`@PreAuthorize`** → Spring Security's **`AuthorizationManagerBeforeMethodInterceptor`**: it evaluates a **SpEL** expression against the current user before the call and throws **`AccessDeniedException`** if the check fails. It needs **`@EnableMethodSecurity`**, which in Spring Security 6 **replaced the old `@EnableGlobalMethodSecurity`**, and `prePostEnabled` is now on by default.
+```java
+@PreAuthorize("hasRole('ADMIN')")
+public void deleteProduct(Long id) { ... }
+```
+
+- **`@Retryable`** → a retry interceptor: when the method throws, it calls **`proceed()` again**, up to `maxRetries` times, with a delay between attempts. **What changed**: **Spring Framework 7** has `@Retryable` built in (`org.springframework.resilience.annotation`), switched on with **`@EnableResilientMethods`**. Before that, you needed the separate **Spring Retry** library and `@EnableRetry`, and that library is now in maintenance mode.
+```java
+@Retryable(includes = ExchangeRateUnavailableException.class, maxRetries = 3, delay = 500)
+public ConvertedAmount convert(...) { ... }       // e.g. retry the exchange-rate API call
+```
+
+- **Others worth naming**: **`@Validated`** on a class enables **method validation**, so `@Positive int quantity` on a service parameter is checked before the call. **Spring Data repositories** are proxies too. Micrometer's **`@Timed`** and **`@Observed`** use aspects to record metrics and traces.
+
+**Follow-ups:**
+
+### Q: If a method has both @Transactional and @Retryable, which one runs first, and why does it matter?
+- The **retry must be the outer** advice, so that every attempt runs in a **fresh transaction**. If the transaction were outside, a failed attempt would leave the transaction **marked rollback-only**, and retrying inside it would fail or work with stale data.
+
+- Spring's built-in interceptors are ordered by their `order` setting, so to be safe you can give the retry advice a higher priority or put the retry on a method in a **different bean** that calls the transactional one.
+
+---
+
+### Q: Why does @Cacheable sometimes "not work"?
+- The usual reasons are **self-invocation**, where the method is called from inside the same class so the proxy is skipped, and a **missing `@EnableCaching`**, in which case the annotation is simply ignored.
+
+- Another reason is a **key that changes every time**. For example, a whole request object without `equals`/`hashCode` produces a different key on each call, so you never get a hit. Using a simple `key = "#id"` avoids that.
+
+---
+
+### Q: What happens to the transaction when a @Transactional method calls an @Async method?
+- The `@Async` method runs on a **different thread**, and Spring binds the transaction to the **current thread**. So the async method **does not join** the caller's transaction. If it needs one, it starts its own.
+
+- That's also why ShopLite uses `@TransactionalEventListener` with `@Async`: it waits until the order's transaction has **committed** before sending the notification, so the async code never sees uncommitted data.
