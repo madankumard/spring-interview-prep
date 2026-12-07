@@ -6,9 +6,17 @@ spring:
       - optional:file:./secrets/payment.yaml
       - optional:configtree:./secrets/tree/
   datasource:
-    url: jdbc:postgresql://localhost:5432/shoplite?reWriteBatchedInserts=true
+    url: jdbc:postgresql://localhost:5432/shoplite?reWriteBatchedInserts=true&ApplicationName=shoplite
     username: shoplite
     password: shoplite
+    hikari:
+      pool-name: shoplite-pool
+      maximum-pool-size: 10
+      minimum-idle: 10
+      connection-timeout: 5000
+      max-lifetime: 1800000
+      keepalive-time: 300000
+      leak-detection-threshold: 20000
   jpa:
     hibernate:
       ddl-auto: validate
@@ -89,5 +97,6 @@ logging:
     org.hibernate.SQL: DEBUG
     org.springframework.orm.jpa.JpaTransactionManager: DEBUG
     org.springframework.jdbc.core.JdbcTemplate: DEBUG
+    com.zaxxer.hikari.pool.HikariPool: DEBUG
   pattern:
     level: "%5p [rid=%X{requestId:-}]"

@@ -234,27 +234,21 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **31.** ApplicationEvent, @EventListener, @TransactionalEventListener (run after commit)
 
 **Production & testing**
-- [ ] **32.** HikariCP connection pooling
-- [ ] **33.** @DataJpaTest with Testcontainers instead of H2
-- [ ] **34.** Soft delete (Hibernate @SoftDelete)
+- [x] **32.** HikariCP connection pooling
+- [x] **33.** Soft delete (Hibernate @SoftDelete)
 
 ---
 
 ### 5. Spring AOP (ID: AOP)
 
-- [ ] ⭐ **1.** What is AOP and what problems does it solve?
-- [ ] **2.** Terminology — aspect, advice, join point, pointcut, target, weaving
-- [ ] ⭐ **3.** Advice types and when to use each
-- [ ] **4.** Why @Around is most powerful; forgetting proceed()
-- [ ] **5.** JoinPoint vs ProceedingJoinPoint
-- [ ] ⭐ **6.** How Spring AOP works internally — JDK proxy vs CGLIB
-- [ ] ⭐ **7.** Self-invocation problem — why it bypasses @Transactional/@Async, and fixes
-- [ ] **8.** Why final/private/static methods can't be advised
-- [ ] ⭐ **9.** Spring features built on AOP (@Transactional, @Cacheable, @Async, @PreAuthorize, @Retryable)
-- [ ] ⭐ **10.** Custom annotation aspect (e.g. @LogExecutionTime)
-- [ ] **11.** Pointcut expressions — execution, within, @annotation, args
-- [ ] **12.** Ordering multiple aspects (@Order)
-- [ ] **13.** Spring AOP vs AspectJ
+- [ ] ⭐ **1.** What is AOP, what problems it solves, and terminology (aspect, advice, join point, pointcut, target, weaving)
+- [ ] ⭐ **2.** Advice types and when to use each; why @Around is most powerful, forgetting proceed(), JoinPoint vs ProceedingJoinPoint
+- [ ] ⭐ **3.** How Spring AOP works internally — JDK proxy vs CGLIB
+- [ ] ⭐ **4.** Self-invocation problem and final/private/static limits — why they bypass @Transactional/@Async, and fixes
+- [ ] ⭐ **5.** Spring features built on AOP (@Transactional, @Cacheable, @Async, @PreAuthorize, @Retryable)
+- [ ] ⭐ **6.** Custom annotation aspect (e.g. @LogExecutionTime) and pointcut expressions — execution, within, @annotation, args
+- [ ] **7.** Ordering multiple aspects (@Order)
+- [ ] **8.** Spring AOP vs AspectJ
 
 ---
 
@@ -264,44 +258,36 @@ You don't need to do them separately — answering the questions in order covers
 
 **Architecture**
 - [ ] ⭐ **1.** Filter chain — DelegatingFilterProxy → FilterChainProxy → SecurityFilterChain
-- [ ] ⭐ **2.** Core components — SecurityContextHolder, Authentication, AuthenticationManager, ProviderManager, AuthenticationProvider, UserDetailsService
+- [ ] ⭐ **2.** Core components — SecurityContextHolder, Authentication, AuthenticationManager, ProviderManager (supports()), AuthenticationProvider, UserDetailsService; ThreadLocal with @Async and virtual threads
 - [ ] ⭐ **3.** Username/password authentication flow
-- [ ] **4.** How ProviderManager picks a provider (supports())
-- [ ] **5.** SecurityContextHolder ThreadLocal; @Async and virtual threads
-- [ ] ⭐ **6.** Configuring with SecurityFilterChain; multiple chains
+- [ ] ⭐ **4.** Configuring with SecurityFilterChain; multiple chains
 
 **Authorization**
-- [ ] **7.** Role vs Authority (ROLE_ prefix)
-- [ ] **8.** authorizeHttpRequests + requestMatchers
-- [ ] ⭐ **9.** Method security — @EnableMethodSecurity, @PreAuthorize vs @Secured
-- [ ] **10.** 401 vs 403 — AuthenticationEntryPoint vs AccessDeniedHandler
+- [ ] **5.** URL authorization — authorizeHttpRequests, requestMatchers; Role vs Authority (ROLE_ prefix)
+- [ ] ⭐ **6.** Method security — @EnableMethodSecurity, @PreAuthorize vs @Secured
+- [ ] **7.** 401 vs 403 — AuthenticationEntryPoint vs AccessDeniedHandler
 
 **Passwords**
-- [ ] **11.** PasswordEncoder / DelegatingPasswordEncoder, BCrypt/Argon2, salting
+- [ ] **8.** PasswordEncoder / DelegatingPasswordEncoder, BCrypt/Argon2, salting
 
 **Stateful vs stateless**
-- [ ] ⭐ **12.** Session vs token auth; SessionCreationPolicy.STATELESS
-- [ ] ⭐ **13.** JWT structure (header, payload, signature); signed vs encrypted
-- [ ] ⭐ **14.** Implementing JWT — custom filter vs OAuth2 Resource Server
-- [ ] **15.** Access vs refresh tokens, expiry, revocation
+- [ ] ⭐ **9.** Session vs token auth; SessionCreationPolicy.STATELESS
+- [ ] ⭐ **10.** JWT structure (header, payload, signature); signed vs encrypted
+- [ ] ⭐ **11.** Implementing JWT — custom filter vs OAuth2 Resource Server
+- [ ] **12.** Access vs refresh tokens, expiry, revocation; logout in stateless vs stateful apps
 
 **OAuth2 / OIDC**
-- [ ] **16.** OAuth2 roles
-- [ ] ⭐ **17.** Grant types — Authorization Code + PKCE, Client Credentials; deprecated flows
-- [ ] **18.** OAuth2 vs OIDC vs JWT
-- [ ] **19.** oauth2Login vs oauth2ResourceServer vs Spring Authorization Server
-- [ ] **20.** Service-to-service auth with Client Credentials
+- [ ] **13.** OAuth2 roles; OAuth2 vs OIDC vs JWT
+- [ ] ⭐ **14.** Grant types — Authorization Code + PKCE, Client Credentials (service-to-service); deprecated flows
+- [ ] **15.** oauth2Login vs oauth2ResourceServer vs Spring Authorization Server
 
 **Attacks & protection**
-- [ ] ⭐ **21.** CSRF — when to disable, when not to
-- [ ] **22.** CORS in Spring Security
-- [ ] **23.** Brute-force prevention
-- [ ] **24.** REST API security best practices
+- [ ] ⭐ **16.** CSRF — when to disable, when not to
+- [ ] **17.** CORS in Spring Security
+- [ ] **18.** REST API security best practices (incl. brute-force protection, rate limiting)
 
-**Modern & testing**
-- [ ] **25.** Passkeys/WebAuthn, one-time-token login
-- [ ] **26.** Logout in stateless vs stateful apps
-- [ ] **27.** Testing with @WithMockUser, jwt(), csrf()
+**Testing**
+- [ ] **19.** Testing with @WithMockUser, jwt(), csrf()
 
 ---
 
@@ -320,34 +306,26 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] ⭐ **8.** Eventual consistency, idempotent consumers
 - [ ] **9.** CQRS and event sourcing basics
 
-**Resilience & communication**
-- [ ] ⭐ **10.** Circuit breaker, retry, timeout, bulkhead, rate limiter
-- [ ] **11.** API Gateway and Backend-for-Frontend
-- [ ] **12.** Service discovery — client-side vs server-side
-- [ ] **13.** Kafka — topics, partitions, consumer groups, ordering
+**Resilience & messaging**
+- [ ] ⭐ **10.** Circuit breaker, retry, timeout, bulkhead, rate limiter — with Resilience4j (circuit breaker states, fallbacks)
+- [ ] **11.** Kafka — topics, partitions, consumer groups, ordering
 
 **Operations**
-- [ ] **14.** Distributed tracing, centralized logging, correlation IDs
-- [ ] **15.** Externalized config, 12-factor app
-- [ ] **16.** Docker, Kubernetes basics, blue-green / canary
-- [ ] **17.** Securing service-to-service calls (token relay, Client Credentials, mTLS)
-- [ ] **18.** API versioning and backward compatibility
+- [ ] **12.** Docker, Kubernetes basics, blue-green / canary
+- [ ] **13.** Securing service-to-service calls (token relay, Client Credentials, mTLS)
 
 ---
 
 ### 8. Spring Cloud (ID: Cloud)
 
-- [ ] ⭐ **1.** Retired Netflix stack and replacements (Hystrix → Resilience4j, Ribbon → LoadBalancer, Zuul → Gateway, Sleuth → Micrometer Tracing)
-- [ ] **2.** Release trains and Boot compatibility
-- [ ] **3.** Config Server, @RefreshScope, Spring Cloud Bus
-- [ ] **4.** Eureka — registration, heartbeats, self-preservation
-- [ ] **5.** Spring Cloud LoadBalancer
-- [ ] ⭐ **6.** Spring Cloud Gateway — routes, predicates, filters, rate limiting, auth
-- [ ] ⭐ **7.** Resilience4j circuit breaker states and fallbacks
-- [ ] **8.** OpenFeign vs HTTP interface clients
-- [ ] **9.** Spring Cloud Stream (Kafka/RabbitMQ binders, functional consumers)
-- [ ] **10.** Micrometer Tracing + Zipkin / OpenTelemetry
-- [ ] **11.** On Kubernetes: Eureka/Config Server vs K8s Services/ConfigMaps/Secrets
+- [ ] ⭐ **1.** Retired Netflix stack and replacements (Hystrix → Resilience4j, Ribbon → LoadBalancer, Zuul → Gateway, Sleuth → Micrometer Tracing); release trains and Boot compatibility
+- [ ] **2.** Config Server, @RefreshScope, Spring Cloud Bus; externalized config and 12-factor app
+- [ ] **3.** Service discovery — client-side vs server-side; Eureka (registration, heartbeats, self-preservation) + Spring Cloud LoadBalancer
+- [ ] ⭐ **4.** Spring Cloud Gateway — routes, predicates, filters, rate limiting, auth; API Gateway vs Backend-for-Frontend
+- [ ] **5.** OpenFeign vs HTTP interface clients
+- [ ] **6.** Spring Cloud Stream (Kafka/RabbitMQ binders, functional consumers)
+- [ ] **7.** Distributed tracing — Micrometer Tracing + Zipkin / OpenTelemetry; centralized logging, correlation IDs
+- [ ] **8.** On Kubernetes: Eureka/Config Server vs K8s Services/ConfigMaps/Secrets
 
 ---
 
@@ -359,21 +337,17 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] **3.** Mockito — @Mock vs @Spy vs @InjectMocks, verify, captors, void methods
 
 **Spring Boot testing**
-- [ ] ⭐ **4.** @SpringBootTest vs slices (@WebMvcTest, @DataJpaTest, @JsonTest, @RestClientTest)
-- [ ] ⭐ **5.** @MockitoBean / @MockitoSpyBean vs plain Mockito; @MockBean deprecated
-- [ ] **6.** TestContext caching; cost of @DirtiesContext
-- [ ] **7.** MockMvc / MockMvcTester / WebTestClient
-- [ ] **8.** RANDOM_PORT with TestRestTemplate or a real client
-- [ ] **9.** Security tests — @WithMockUser, jwt()
+- [ ] ⭐ **4.** @SpringBootTest vs slices (@WebMvcTest, @DataJpaTest, @JsonTest, @RestClientTest); TestContext caching, cost of @DirtiesContext
+- [ ] ⭐ **5.** @MockitoBean / @MockitoSpyBean vs plain Mockito; @MockBean removed
+- [ ] **6.** Testing the web layer — MockMvc / MockMvcTester vs RANDOM_PORT with RestTestClient / WebTestClient
 
 **Integration testing**
-- [ ] ⭐ **10.** Testcontainers vs H2; @ServiceConnection, @DynamicPropertySource
-- [ ] **11.** WireMock / MockRestServiceServer
-- [ ] **12.** Testing Kafka (embedded vs Testcontainers)
-- [ ] **13.** @Transactional in tests — rollback and pitfalls
+- [ ] ⭐ **7.** Testcontainers vs H2; @ServiceConnection, @DynamicPropertySource
+- [ ] **8.** WireMock / MockRestServiceServer
+- [ ] **9.** Testing Kafka (embedded vs Testcontainers)
+- [ ] **10.** @Transactional in tests — rollback and pitfalls
 
 **Microservice testing**
-- [ ] **14.** Contract testing — Spring Cloud Contract / Pact
-- [ ] **15.** ArchUnit architecture tests
+- [ ] **11.** Contract testing — Spring Cloud Contract / Pact; backward compatibility
 
 ---

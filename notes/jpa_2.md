@@ -878,3 +878,172 @@ public void onOrderPaid(OrderPaidEvent event) { ... }   // runs on task-1 after 
 - Inside a `@Transactional` method, "after save" is still **before commit**. The commit can still fail, for example on a constraint violation, an optimistic lock conflict or a flush error, and then the email has already gone out.
 
 - Events also keep `OrderService` **focused**: new reactions like analytics, a loyalty update or a search index are added as **new listeners**, without changing the order code. That's the open/closed principle at the module level.
+
+## JPA 32 — HikariCP connection pooling
+
+**Answer:**
+- Opening a database connection is **expensive**: a TCP handshake, authentication and a server-side process per connection in PostgreSQL. A **connection pool** opens a fixed set of connections once and **lends** them to threads. A transaction borrows one at begin and **returns it** at commit or rollback.
+
+- **HikariCP** is Spring Boot's **default pool**, auto-configured as soon as `spring-boot-starter-data-jpa` or `spring-boot-starter-jdbc` is on the classpath. You tune it with **`spring.datasource.hikari.*`** properties, and Boot exposes its metrics, like `hikaricp.connections.active`, through Micrometer and Actuator.
+
+- The key setting is **`maximum-pool-size`**, which defaults to **10**. It caps how many transactions can run **at the same time**. When every connection is busy, new requests **wait** up to `connection-timeout` (30 s by default) and then fail with **"Connection is not available, request timed out"**.
+
+**Key points:**
+- **The important settings:**
+  - `maximum-pool-size`: the most connections allowed.
+  - `minimum-idle`: Hikari recommends **leaving it equal** to the max, for a fixed-size pool.
+  - `connection-timeout`: how long a thread waits for a free connection.
+  - `max-lifetime`: retires connections **before** the database or a firewall kills them.
+  - `keepalive-time`: pings idle connections so they stay alive.
+  - `leak-detection-threshold`: logs a stack trace when a connection is held too long.
+```yaml
+spring:
+  datasource:
+    hikari:
+      pool-name: shoplite-pool
+      maximum-pool-size: 10
+      minimum-idle: 10
+      connection-timeout: 5000        # ms; fail fast instead of hanging 30 s
+      max-lifetime: 1800000           # 30 min, below DB/proxy idle limits
+      keepalive-time: 300000          # 5 min
+      leak-detection-threshold: 20000 # warn if a connection is held > 20 s
+```
+
+- **Bigger is not better**: a database can only run about as many queries in parallel as it has **CPU cores and disk throughput**. Hikari's guidance is roughly `connections = (cores × 2) + effective spindles`, usually **10–20**, even for busy apps. Too many connections cause **context switching and lock contention** in the database.
+
+- **Total connections across instances**: every app instance has its own pool, so **10 pods × 20 = 200** connections can exceed PostgreSQL's `max_connections`, which defaults to 100. At scale, teams add **PgBouncer** or a cloud proxy, or reduce the per-pod pool.
+
+- **What holds a connection too long** is the usual cause of pool exhaustion:
+  - long transactions;
+  - **remote HTTP calls inside `@Transactional`**;
+  - `REQUIRES_NEW`, where one request needs **two** connections;
+  - **lock waits**;
+  - `open-in-view` keeping the connection for the whole request.
+  
+  Keep transactions **short**, and do I/O outside them.
+
+- **Monitoring**: watch **`hikaricp.connections.active`**, **`hikaricp.connections.pending`** (threads waiting) and **`hikaricp.connections.acquire`** (time to get a connection). Pending above zero for long periods means the pool is **too small** or connections are held **too long**.
+
+**Follow-ups:**
+
+### Q: How do you size the connection pool?
+- Start small, around **10**, and measure under load. Watch `pending` and `acquire` time in Hikari's metrics, and database CPU. Increase only if threads wait while the database still has spare capacity.
+
+- Remember that the pool limits **concurrent transactions**, not requests. With **virtual threads**, thousands of requests can run at once, but they'll all queue for the same 10 connections. The database stays the bottleneck, and the pool protects it.
+
+---
+
+### Q: What happens when the pool is exhausted?
+- New callers **block** in `getConnection()` for up to `connection-timeout`, then get an `SQLTransientConnectionException`. In Spring, this is wrapped in `CannotCreateTransactionException`, which becomes a 500 or 503 for the client.
+
+- A classic self-inflicted case is `REQUIRES_NEW` under load. Every request holds one connection and waits for a second, so with all connections taken, **nobody can proceed** until timeouts break the cycle. That's a **pool deadlock**.
+
+---
+
+### Q: Why set max-lifetime, and what is a connection leak?
+- Databases, load balancers and firewalls silently **drop idle or old connections**. `max-lifetime`, set a bit **shorter** than those limits, makes Hikari replace connections gracefully, so the app never gets a dead one.
+
+- A **leak** is a connection that's borrowed and **never returned**, for example manual JDBC code without try-with-resources. `leak-detection-threshold` logs a **warning with the stack trace** of the code that borrowed it. With Spring-managed transactions and repositories, leaks are rare.
+
+---
+
+### Q: How do you fix the REQUIRES_NEW pool deadlock?
+- **Why it happens**: the outer transaction **holds connection C1** for its whole duration, and the `REQUIRES_NEW` call inside it needs a **second connection C2 at the same moment**. When every request is in that state, each one holds a connection while waiting for another, and nobody can finish. The database can't detect this deadlock, because the wait is inside the **Java pool**. Only Hikari's `connection-timeout` breaks it.
+```
+placeOrder ──── tx on C1 (held the whole time) ─────────────────►
+                 lock row, insert order, charge card
+                                 └─ REQUIRES_NEW → needs C2 while still holding C1 ✖
+```
+
+- **The rule behind every fix**: a request may use several connections **over time**, but must **never hold two at once**.
+
+- **Fix 1: same transaction, commit a failed state.** Write the attempt row with a plain repository call in the **same transaction**, on C1. Because a rolled-back attempt would be lost, a decline must **not roll back**: save the declined attempt, mark the order **`PAYMENT_FAILED`**, release the stock, and **commit**. The weakness is that the remote charge still runs while the connection and row lock are held.
+```java
+try {
+    String receipt = paymentGateway.charge(...);
+    attempts.save(PaymentAttempt.approved(...));    // same tx, same connection
+    order.markPaid();
+} catch (PaymentDeclinedException ex) {
+    attempts.save(PaymentAttempt.declined(...));    // survives: nothing rolls back
+    order.markPaymentFailed();
+}
+```
+
+- **Fix 2: split into short transactions (preferred).** In tx1, insert the order as `PENDING_PAYMENT` and reserve stock, then **commit**, which returns the connection and releases the lock. Next, charge the card while holding **no connection**. Finally, in tx2, save the attempt and mark the order PAID or PAYMENT_FAILED. The orchestrating method has **no `@Transactional`**, and the two transactional methods live in a **separate bean**, so the calls go through its proxy.
+```java
+public OrderResponse placeOrder(PlaceOrderRequest request) throws PaymentDeclinedException {   // no @Transactional
+    Order order = orderTx.createPending(request);                     // tx1 → commit → connection returned
+    try {
+        String receipt = paymentGateway.charge(order.reference(), order.total());   // no connection held
+        return orderTx.markPaid(order.getId(), receipt);               // tx2
+    } catch (PaymentDeclinedException ex) {
+        orderTx.markPaymentFailed(order.getId(), ex.getMessage());     // tx2': release stock
+        throw ex;
+    }
+}
+```
+
+- **Last resort: size the pool for it.** Hikari's rule for avoiding pool deadlock is **`pool size ≥ threads × (connections per thread − 1) + 1`**. For example, 10 concurrent requests that each need 2 connections means at least 11 connections, which guarantees one request can always finish. It works, but it wastes connections, so removing the second connection is better.
+
+## JPA 33 — Soft delete (Hibernate @SoftDelete)
+
+**Answer:**
+- **Soft delete** means a "deleted" row is **kept in the table** and only marked as deleted with a flag, instead of being removed with `DELETE`. It's used when you need **history, audit, undo or legal retention**, for example for moderated reviews, customer accounts or documents.
+
+- Since **Hibernate 6.4**, the **`@SoftDelete`** annotation does this declaratively. `repository.delete(entity)` becomes `update ... set deleted = true`, and Hibernate **automatically adds `deleted = false`** to every load, query, join and collection for that entity. Your code keeps calling normal delete and find methods.
+
+- It replaces the older manual combination of **`@SQLDelete` + `@SQLRestriction`** (previously `@Where`). The catch is that soft-deleted rows become **invisible everywhere**, including through associations from other entities. So it fits data that should truly disappear from the application, not data that history still points to.
+
+**Key points:**
+- **The mapping**: by default, Hibernate uses a `deleted` boolean column. You can also choose `strategy = SoftDeleteType.ACTIVE`, an `active` column with inverted meaning, or **`SoftDeleteType.TIMESTAMP`**, which records when the row was deleted (Hibernate 7). The column must exist in your migration.
+```java
+@Entity
+@SoftDelete                                   // column: deleted boolean not null
+public class ProductReview { ... }
+// delete → update product_reviews set deleted=true where id=? and deleted=false and version=?
+// find   → select ... from product_reviews where deleted=false and id=?
+```
+
+- **The filter is applied everywhere**: `findById`, derived queries, JPQL, Criteria, `@OneToMany` collections and joins all exclude deleted rows. A **native query** doesn't, so it sees all rows unless you add `where not deleted` yourself, which is also how admin or moderation views read deleted data.
+
+- **Associations pointing at soft-deleted rows** (verified on Hibernate 7.4): Hibernate treats a soft-deleted row as if it **doesn't exist at all**, even when another entity references it through a foreign key.
+  - Take ShopLite's `OrderItem`, which has a `@ManyToOne` field `product`, and suppose `Product` were annotated with `@SoftDelete` and one product was deleted. When an order item that points to that product is loaded, Hibernate first reads the `order_items` row. Then it tries to load the product with `where deleted=false and id=?` and finds **nothing**.
+  - What happens next depends on the **`optional`** attribute of the `@ManyToOne` field.
+  - **`optional = true`** (the default) means "an order item may have no product". Hibernate loads the order item and sets **`product` to `null`**, so `item.getProduct().getName()` throws a `NullPointerException`.
+  - **`optional = false`**, as ShopLite's `OrderItem` actually declares it, means "an order item **must** have a product". Because the required product can't be found, Hibernate treats the **order item itself as not found**: `findById` returns empty, and the item silently disappears from the order.
+  - A query with **`join fetch i.product`** becomes an inner join with `and p.deleted=false`, so the order item row is **dropped** from the result either way.
+```java
+@ManyToOne(fetch = FetchType.LAZY, optional = false)   // in OrderItem
+private Product product;
+// Product is @SoftDelete and soft-deleted → orderItemRepository.findById(id) returns Optional.empty()
+// with optional = true instead              → item loads, item.getProduct() == null
+```
+  - That's why `@SoftDelete` is a bad fit for entities that **history references**: old orders would lose their items or show null products.
+
+- **For referenced data, use a business status instead**: products are usually **discontinued or archived** with a status column. Catalog queries filter on `status = ACTIVE`, while order history still loads the product normally. Soft delete is a **visibility rule for the whole app**, while a status is a **business state** that each query chooses to respect.
+
+- **Database considerations**:
+  - Deleted rows still take space and still count in **unique constraints**. Use a **partial unique index** such as `... where not deleted`, so a name can be reused after deletion.
+  - Add **partial indexes** for the common "active only" queries.
+  - Plan a **purge job** if rows must eventually be removed, for example for GDPR.
+
+**Follow-ups:**
+
+### Q: @SoftDelete vs @SQLDelete + @SQLRestriction — what's the difference?
+- **`@SQLDelete`** replaces the DELETE statement with your own SQL, such as `update ... set deleted = true where id = ?`, and **`@SQLRestriction`** (formerly `@Where`) adds a fixed SQL condition to queries. You write both by hand and must keep them consistent. Some paths, like certain joins or bulk operations, are easy to miss.
+
+- **`@SoftDelete`** is a single, **first-class mapping** that Hibernate applies consistently everywhere and validates. It's the recommended approach on Hibernate 6.4+. The manual pair is still used when you need custom SQL, such as also setting `deleted_by`.
+
+---
+
+### Q: How do you read or restore soft-deleted rows?
+- Hibernate always hides them in entity queries, so use a **native query** or a **JDBC/`JdbcClient`** call for admin screens, reports or restore. For example, `update product_reviews set deleted = false where id = ?` restores a row.
+
+- If deleted data needs **rich querying** in the app, it's often a sign that a **status column** (ACTIVE / HIDDEN / ARCHIVED) is the better model than soft delete.
+
+---
+
+### Q: What are the downsides of soft delete?
+- Tables **keep growing**, and every query and index carries the extra condition. Unique constraints need partial indexes, and **foreign keys** still point at "deleted" rows, so the database won't stop you from referencing them.
+
+- "Deleted" data is **still stored**, which can conflict with privacy rules like GDPR's right to erasure. Teams add a **purge or anonymize job** that hard-deletes or scrubs old soft-deleted rows after a retention period.
