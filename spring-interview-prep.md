@@ -241,8 +241,8 @@ You don't need to do them separately — answering the questions in order covers
 
 ### 5. Spring AOP (ID: AOP)
 
-- [ ] ⭐ **1.** What is AOP, what problems it solves, and terminology (aspect, advice, join point, pointcut, target, weaving)
-- [ ] ⭐ **2.** Advice types and when to use each; why @Around is most powerful, forgetting proceed(), JoinPoint vs ProceedingJoinPoint
+- [x] ⭐ **1.** What is AOP, what problems it solves, and terminology (aspect, advice, join point, pointcut, target, weaving)
+- [x] ⭐ **2.** Advice types and when to use each; why @Around is most powerful, forgetting proceed(), JoinPoint vs ProceedingJoinPoint
 - [ ] ⭐ **3.** How Spring AOP works internally — JDK proxy vs CGLIB
 - [ ] ⭐ **4.** Self-invocation problem and final/private/static limits — why they bypass @Transactional/@Async, and fixes
 - [ ] ⭐ **5.** Spring features built on AOP (@Transactional, @Cacheable, @Async, @PreAuthorize, @Retryable)
