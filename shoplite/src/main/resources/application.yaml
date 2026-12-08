@@ -93,6 +93,10 @@ logging:
     shoplite-sales: com.shoplite.order, com.shoplite.product
   level:
     shoplite-sales: INFO
+    org.springframework.security.web.DefaultSecurityFilterChain: DEBUG
+    org.springframework.security.web.FilterChainProxy: DEBUG
+    org.springframework.security.web.access.ExceptionTranslationFilter: TRACE
+    org.springframework.security.web.access.intercept.AuthorizationFilter: TRACE
     com.shoplite.monitoring: DEBUG
     com.shoplite.product.ProductLifecycleListener: DEBUG
     org.hibernate.SQL: DEBUG

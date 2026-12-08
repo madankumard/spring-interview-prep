@@ -257,7 +257,7 @@ You don't need to do them separately — answering the questions in order covers
 **Avoid outdated answers:** WebSecurityConfigurerAdapter → SecurityFilterChain bean; antMatchers/authorizeRequests → requestMatchers/authorizeHttpRequests; @EnableGlobalMethodSecurity → @EnableMethodSecurity; default encoder = DelegatingPasswordEncoder (BCrypt).
 
 **Architecture**
-- [ ] ⭐ **1.** Filter chain — DelegatingFilterProxy → FilterChainProxy → SecurityFilterChain
+- [x] ⭐ **1.** Filter chain — DelegatingFilterProxy → FilterChainProxy → SecurityFilterChain
 - [ ] ⭐ **2.** Core components — SecurityContextHolder, Authentication, AuthenticationManager, ProviderManager (supports()), AuthenticationProvider, UserDetailsService; ThreadLocal with @Async and virtual threads
 - [ ] ⭐ **3.** Username/password authentication flow
 - [ ] ⭐ **4.** Configuring with SecurityFilterChain; multiple chains
