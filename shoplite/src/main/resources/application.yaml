@@ -93,6 +93,7 @@ logging:
     shoplite-sales: com.shoplite.order, com.shoplite.product
   level:
     shoplite-sales: INFO
+    com.shoplite.monitoring: DEBUG
     com.shoplite.product.ProductLifecycleListener: DEBUG
     org.hibernate.SQL: DEBUG
     org.springframework.orm.jpa.JpaTransactionManager: DEBUG

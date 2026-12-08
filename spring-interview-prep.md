@@ -63,10 +63,10 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] Batch insert 10k rows: compare IDENTITY vs SEQUENCE
 
 ### Phase 4 — AOP (1 day) → AOP section
-- [ ] Custom @LogExecutionTime annotation + @Around aspect
-- [ ] Aspect for auditing service calls (@AfterReturning / @AfterThrowing)
-- [ ] Two aspects with @Order — print execution order
-- [ ] Prove self-invocation skips advice
+- [x] Custom @LogExecutionTime annotation + @Around aspect
+- [x] Aspect for auditing service calls (@AfterReturning / @AfterThrowing)
+- [x] Two aspects with @Order — print execution order
+- [x] Prove self-invocation skips advice
 
 ### Phase 5 — Security (3–4 days) → Security section
 - [ ] SecurityFilterChain bean (no WebSecurityConfigurerAdapter)
@@ -246,9 +246,9 @@ You don't need to do them separately — answering the questions in order covers
 - [x] ⭐ **3.** How Spring AOP works internally — JDK proxy vs CGLIB
 - [x] ⭐ **4.** Self-invocation problem and final/private/static limits — why they bypass @Transactional/@Async, and fixes
 - [x] ⭐ **5.** Spring features built on AOP (@Transactional, @Cacheable, @Async, @PreAuthorize, @Retryable)
-- [ ] ⭐ **6.** Custom annotation aspect (e.g. @LogExecutionTime) and pointcut expressions — execution, within, @annotation, args
-- [ ] **7.** Ordering multiple aspects (@Order)
-- [ ] **8.** Spring AOP vs AspectJ
+- [x] ⭐ **6.** Custom annotation aspect (e.g. @LogExecutionTime) and pointcut expressions — execution, within, @annotation, args
+- [x] **7.** Ordering multiple aspects (@Order)
+- [x] **8.** Spring AOP vs AspectJ
 
 ---
 

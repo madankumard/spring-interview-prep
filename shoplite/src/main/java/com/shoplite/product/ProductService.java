@@ -1,5 +1,6 @@
 package com.shoplite.product;
 
+import com.shoplite.monitoring.LogExecutionTime;
 import com.shoplite.pricing.ConvertedAmount;
 import com.shoplite.pricing.CurrencyConversionService;
 import org.slf4j.Logger;
@@ -40,11 +41,13 @@ public class ProductService {
         this.currencyConversionService = currencyConversionService;
     }
 
+    @LogExecutionTime(warnAboveMs = 300)
     public ConvertedAmount getPriceIn(Long id, String currency) {
         Product product = getProduct(id);
         return currencyConversionService.convert(product.getPrice(), BASE_CURRENCY, currency);
     }
 
+    @LogExecutionTime(warnAboveMs = 100)
     public List<Product> searchProducts(String name, BigDecimal minPrice, BigDecimal maxPrice, Boolean inStockOnly) {
         log.info("Searching products name={} minPrice={} maxPrice={} inStock={}", name, minPrice, maxPrice, inStockOnly);
         PredicateSpecification<Product> filters = PredicateSpecification.allOf(

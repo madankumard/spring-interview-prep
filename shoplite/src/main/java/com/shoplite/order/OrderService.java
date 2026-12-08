@@ -1,5 +1,6 @@
 package com.shoplite.order;
 
+import com.shoplite.monitoring.LogExecutionTime;
 import com.shoplite.notification.NotificationService;
 import com.shoplite.payment.PaymentAttemptService;
 import com.shoplite.product.Product;
@@ -46,6 +47,7 @@ public class OrderService {
         this.events = events;
     }
 
+    @LogExecutionTime
     @Transactional(rollbackFor = PaymentDeclinedException.class)
     public OrderResponse placeOrder(PlaceOrderRequest request) throws PaymentDeclinedException {
         Order order = new Order(request.customerEmail(),

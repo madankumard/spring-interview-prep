@@ -4,10 +4,12 @@ import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 @Aspect
 @Component
+@Order(2)
 public class OrderAuditAspect {
 
     private static final Logger log = LoggerFactory.getLogger(OrderAuditAspect.class);

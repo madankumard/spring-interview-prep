@@ -321,3 +321,160 @@ public ConvertedAmount convert(...) { ... }       // e.g. retry the exchange-rat
 - The `@Async` method runs on a **different thread**, and Spring binds the transaction to the **current thread**. So the async method **does not join** the caller's transaction. If it needs one, it starts its own.
 
 - That's also why ShopLite uses `@TransactionalEventListener` with `@Async`: it waits until the order's transaction has **committed** before sending the notification, so the async code never sees uncommitted data.
+
+## AOP 6 — Custom annotation aspect (e.g. @LogExecutionTime) and pointcut expressions — execution, within, @annotation, args
+
+**Answer:**
+- The classic custom aspect is a **marker annotation** plus an **`@Around` advice** that matches it. I define `@LogExecutionTime`, put it on the methods I care about, and write an aspect with the pointcut **`@annotation(...)`**. The advice starts a timer, calls **`proceed()`**, and in a `finally` block records the duration, so it works even when the method throws.
+
+- This approach is **opt-in and explicit**: a developer reading `OrderService` sees `@LogExecutionTime` on the method and knows something extra happens. A broad signature pointcut like "every method in every service" is invisible from the class and easily matches too much.
+
+- **Pointcut expressions** tell Spring which methods to advise. The four I use are **`execution(...)`**, which matches by method signature, **`within(...)`**, which matches by package or class, **`@annotation(...)`**, which matches by an annotation on the method, and **`args(...)`**, which matches by argument types. You combine them with `&&`, `||` and `!`.
+
+**Key points:**
+- **The annotation**: **`@Target(ElementType.METHOD)`** says it can only go on methods. **`@Retention(RetentionPolicy.RUNTIME)`** keeps it in the compiled class so Spring can see it at runtime, and **without it the pointcut never matches**. Attributes make the annotation configurable, here a per-method slow threshold.
+```java
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+public @interface LogExecutionTime {
+    long warnAboveMs() default 500;
+}
+```
+
+- **The aspect with annotation binding**: writing **`@annotation(logExecutionTime)`** with a **parameter name** instead of a type does two things. It matches methods that carry the annotation, and it **passes the annotation instance** into the advice, so you can read `warnAboveMs()`. The advice records a **Micrometer `Timer`**, which shows up in `/actuator/metrics` and Prometheus, so the data is useful in production and not only in logs.
+```java
+@Around("@annotation(logExecutionTime)")
+public Object time(ProceedingJoinPoint pjp, LogExecutionTime logExecutionTime) throws Throwable {
+    long start = System.nanoTime();
+    try {
+        return pjp.proceed();
+    } finally {
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        if (ms > logExecutionTime.warnAboveMs()) log.warn("SLOW {} took {} ms", pjp.getSignature().toShortString(), ms);
+    }
+}
+```
+
+- **`execution(...)` syntax**: the pattern is `execution(modifiers? returnType declaringType.methodName(params) throws?)`. **`*`** matches any one part, **`..`** in a package means "this package and all sub-packages", and **`(..)`** means "any number of parameters".
+```java
+execution(* com.shoplite.order.OrderService.placeOrder(..))  // one method, any args
+execution(public * com.shoplite..*Service.*(..))             // every public method of every *Service under com.shoplite
+execution(* com.shoplite..*.find*(Long))                     // methods starting with find, taking exactly one Long
+```
+
+- **`within`, `args` and their annotation versions**: **`within(com.shoplite.order..*)`** matches every method of every class in that package tree, and it's often used to **narrow** another pointcut. **`args(request)`** matches by the **runtime argument type** and binds the argument into the advice (AOP 2). **`@within(Annotation)`** matches every method of a class **annotated** with it, which is useful for putting `@LogExecutionTime` on a whole class.
+```java
+@Pointcut("within(com.shoplite..*)")             void inShopLite() {}
+@Pointcut("@within(org.springframework.stereotype.Service)") void inService() {}
+@Around("inShopLite() && inService() && !execution(* get*(..))")   // combine and exclude
+```
+
+- **Named, reusable pointcuts**: declare a pointcut once on an empty method with **`@Pointcut`** and refer to it by name in the advice. That keeps long expressions readable. For pointcuts shared by several aspects, a common practice is a `CommonPointcuts` class with fully-qualified references like `com.shoplite.monitoring.CommonPointcuts.serviceLayer()`.
+
+**Follow-ups:**
+
+### Q: Why is @Retention(RUNTIME) required?
+- The default retention is **`CLASS`**, which keeps the annotation in the `.class` file but **doesn't make it visible through reflection** at runtime. Spring AOP checks annotations at runtime, so it simply doesn't see the annotation and the pointcut **never matches**, without any error.
+
+- `SOURCE` retention is even weaker, because the compiler throws the annotation away. It's only for compile-time tools like `@Override` or Lombok.
+
+---
+
+### Q: Would @LogExecutionTime work on a method that OrderService calls internally?
+- No. It's the **self-invocation** problem again (AOP 4): an internal call skips the proxy, so the timer never runs. It also does nothing on `private` methods or on objects created with `new`.
+
+- So I put the annotation on the **public entry points** of a bean, the methods that other beans call, such as `OrderService.placeOrder`.
+
+---
+
+### Q: Why not just use Micrometer's @Timed or @Observed?
+- In a real project those are often the better choice: **`@Observed`** with Micrometer's `ObservedAspect` gives you a metric **and** a trace span with no custom code. `@Timed` needs a `TimedAspect` bean to be registered.
+
+- A custom aspect still makes sense when you need **your own behavior**, like a per-method slow threshold, extra log fields or a team-specific metric name. It's also the standard interview exercise, because it shows you understand annotations, pointcuts and `proceed()`.
+
+## AOP 7 — Ordering multiple aspects (@Order)
+
+**Answer:**
+- When several aspects match the same method, Spring runs them as a **chain of wrappers**, like layers of an onion. You control the order by putting **`@Order(n)`** on the aspect **class**, or by having the aspect implement **`Ordered`**. A **lower number means higher precedence**.
+
+- The aspect with the highest precedence is the **outermost** layer: it runs **first on the way in** and **last on the way out**. So with `@Order(1)` on `ExecutionTimeAspect` and `@Order(2)` on `OrderAuditAspect`, the timer starts before the audit's `@Before`, and it stops after the audit's `@After`, so the measured time includes the audit work.
+
+- **Without `@Order`**, aspects default to the lowest precedence, and the order between them is **undefined**. It can change between runs or Spring versions, so whenever the order matters, I set it explicitly.
+
+**Key points:**
+- **Lower number = outer layer**: precedence goes from `Ordered.HIGHEST_PRECEDENCE` (`Integer.MIN_VALUE`) to `Ordered.LOWEST_PRECEDENCE` (`Integer.MAX_VALUE`), and the latter is the default. The order applies to the whole aspect class, so `@Order` goes **on the class**, not on an individual advice method.
+```java
+@Aspect @Component @Order(1)
+public class ExecutionTimeAspect { ... }     // outer: wraps everything below
+
+@Aspect @Component @Order(2)
+public class OrderAuditAspect { ... }        // inner: runs inside the timer
+```
+
+- **The call flow for `placeOrder` with this order**:
+```
+ExecutionTimeAspect (@Order 1)  → start timer
+  OrderAuditAspect (@Order 2)   → @Before "AUDIT attempt"
+    TransactionInterceptor      → begin tx           (default LOWEST_PRECEDENCE → innermost)
+      OrderService.placeOrder()
+    TransactionInterceptor      → commit
+  OrderAuditAspect              → @AfterReturning "AUDIT order placed", then @After "finished"
+ExecutionTimeAspect             → stop timer, log "took N ms"
+```
+
+- **Your aspects vs `@Transactional`**: the transaction interceptor also has an order, which is **`LOWEST_PRECEDENCE` by default**. So an aspect with any smaller `@Order` value runs **outside** the transaction. That's what I want for the audit: `AUDIT order placed` is logged only **after the commit has succeeded**, never for an order that is rolled back afterwards. You can change the transaction's order with `@EnableTransactionManagement(order = ...)` if an aspect has to run inside the transaction.
+
+- **Advice order inside one aspect is fixed**: `@Order` on a method inside an aspect is **ignored**. If you have two `@Before` advices in the same aspect that must run in a certain order, the order between them is undefined, so you **split them into separate aspects** with their own `@Order`. For different advice types inside one aspect, Spring uses the fixed order from AOP 2: `@Around` → `@Before` → `@AfterReturning`/`@AfterThrowing` → `@After`.
+
+- **Typical real-world ordering**: **security** checks run outermost, so unauthorized calls are rejected before anything else happens. Next come **metrics and tracing**, so they measure the full call. **Retry** goes outside the **transaction**, so each attempt gets a fresh transaction (AOP 5). **Auditing** usually sits outside the transaction, so it only records what was actually committed.
+
+**Follow-ups:**
+
+### Q: What happens if two aspects have the same @Order value?
+- Their relative order is **undefined**, just like having no `@Order` at all. Spring sorts by the order value, and it doesn't guarantee a stable tie-breaker.
+
+- So give every aspect whose position matters its own distinct value. Leaving gaps, like 10, 20 and 30, makes it easy to insert a new aspect later.
+
+---
+
+### Q: Does @Order on an aspect change the order of normal bean creation or injection?
+- No. On an aspect, `@Order` only decides its position in the **advice chain**. It doesn't control **when beans are created**; that's driven by dependencies and `@DependsOn`.
+
+- The same `@Order` annotation has other uses, like the order of beans in an injected `List<NotificationService>` or the order of filters. It's one annotation applied to different sorting problems.
+
+## AOP 8 — Spring AOP vs AspectJ
+
+**Answer:**
+- **Spring AOP** is **proxy-based**: at runtime, Spring wraps beans in JDK or CGLIB proxies, so it can only advise **public (and protected or package-private) method calls on Spring beans** that **go through the proxy**. It needs no extra build step, and it covers almost every real use: transactions, caching, security, logging and metrics.
+
+- **AspectJ** is a full AOP framework that **weaves the aspect code directly into the class bytecode**. It does this either at **compile time** with the `ajc` compiler or at **load time** with a JVM agent. Because nothing depends on a proxy, it can advise **constructors, field access, `private`/`static`/`final` methods, self-invocation and objects created with `new`**.
+
+- I use **Spring AOP by default**, because it's simpler and is enough for the methods that matter: the public service methods. I'd only move to AspectJ when I really need to advise something a proxy can't reach, and that's rare in typical Spring Boot applications.
+
+**Key points:**
+- **Spring AOP borrows AspectJ's annotations, not its weaver**: the `@Aspect`, `@Before` and `@Around` annotations and the pointcut language (`execution`, `within`, `@annotation`) all come from the **`aspectjweaver`** library, which `spring-boot-starter-aspectj` adds. Spring only uses that library to **parse** the annotations and match pointcuts. The advice itself still runs through proxies, which is why ShopLite's aspects need no special compiler.
+
+- **Join point support, the main difference**: Spring AOP supports only **method execution** join points. AspectJ supports many more, including **method call**, **constructor execution**, **field get/set**, **static initialization** and **exception handler** join points. So AspectJ can, for example, log every write to `Order.status`, which no proxy can intercept.
+
+- **Weaving time**:
+  - Spring AOP weaves at **runtime**, when the bean is created at startup, so there's no build change at all.
+  - AspectJ **compile-time weaving** uses the `ajc` compiler, through a Maven plugin, to produce classes that already contain the advice.
+  - AspectJ **load-time weaving (LTW)** starts the JVM with `-javaagent:aspectjweaver.jar` and changes classes as they are loaded. Spring can switch it on with `@EnableLoadTimeWeaving`.
+
+- **The proxy limits disappear with AspectJ**: because the advice is part of the class's own bytecode, **self-invocation** (`this.placeOrder()`), **`private`/`final`** methods and **`new OrderService(...)`** objects are all advised. In Spring, `@Transactional(mode = AdviceMode.ASPECTJ)` uses AspectJ for transactions for exactly this reason. AspectJ also makes `@Configurable` possible, which injects Spring beans into objects created with `new`.
+
+- **Performance**: AspectJ has **no proxy overhead**, because the advice is ordinary compiled code, so it's slightly faster per call. In a typical Spring app the difference is **negligible** compared to database and network calls, so performance alone is rarely a reason to switch.
+
+**Follow-ups:**
+
+### Q: When would you actually choose AspectJ over Spring AOP?
+- When you must advise something proxies can't reach: **self-invoked** methods you can't refactor, **`private`** methods, **domain objects** created with `new` (like JPA entities), or **field access**.
+
+- Also when you need to advise a **large number** of fine-grained join points, where proxy overhead might add up. For everyday cross-cutting concerns on service methods, Spring AOP stays the simpler and more common choice.
+
+---
+
+### Q: If Spring AOP uses AspectJ annotations, why is it not "real" AspectJ?
+- Spring reuses the **annotation style** and the **pointcut expression parser** from AspectJ, so the code looks the same. It does **not** use AspectJ's **weaver**, the part that rewrites bytecode.
+
+- So in Spring AOP, an expression like `call(...)` or `get(...)` isn't supported, and Spring rejects it at startup, because a proxy can only intercept method executions.
