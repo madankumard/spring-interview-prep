@@ -8,7 +8,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.TaskDecorator;
 import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
 
 import java.time.Clock;
 import java.time.format.DateTimeFormatter;
@@ -38,5 +40,10 @@ public class AppConfig {
     TaxCalculator taxCalculator(@Value("${shoplite.tax.region:EU}") String region){
         log.info("Creating TaxCalculator for region {}", region);
         return region.equals("US") ? new UsTaxCalculator() : new EuTaxCalculator();
+    }
+
+    @Bean
+    TaskDecorator securityContextTaskDecorator(){
+        return task -> DelegatingSecurityContextRunnable.create(task, null);
     }
 }
