@@ -93,6 +93,9 @@ logging:
     shoplite-sales: com.shoplite.order, com.shoplite.product
   level:
     shoplite-sales: INFO
+    com.shoplite.security: DEBUG
+    org.springframework.security.authentication: TRACE
+    org.springframework.security.web.authentication.www.BasicAuthenticationFilter: DEBUG
     org.springframework.security.web.DefaultSecurityFilterChain: DEBUG
     org.springframework.security.web.FilterChainProxy: DEBUG
     org.springframework.security.web.access.ExceptionTranslationFilter: TRACE
@@ -102,6 +105,6 @@ logging:
     org.hibernate.SQL: DEBUG
     org.springframework.orm.jpa.JpaTransactionManager: DEBUG
     org.springframework.jdbc.core.JdbcTemplate: DEBUG
-    com.zaxxer.hikari.pool.HikariPool: DEBUG
+    com.zaxxer.hikari.pool.HikariPool: ERROR
   pattern:
     level: "%5p [rid=%X{requestId:-}]"

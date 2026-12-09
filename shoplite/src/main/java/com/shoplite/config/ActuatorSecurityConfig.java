@@ -7,6 +7,8 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -28,10 +30,7 @@ public class ActuatorSecurityConfig {
     }
 
     @Bean
-    UserDetailsService users() {
-        // demo only — {noop} = plain-text password
-        return new InMemoryUserDetailsManager(
-                User.withUsername("ops").password("{noop}ops-pass").roles("ACTUATOR").build(),
-                User.withUsername("clerk").password("{noop}clerk-pass").roles("USER").build());
+    PasswordEncoder passwordEncoder() {
+        return PasswordEncoderFactories.createDelegatingPasswordEncoder();
     }
 }

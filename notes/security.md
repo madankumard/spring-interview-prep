@@ -125,3 +125,69 @@ TaskDecorator securityContextTaskDecorator() {
 - Implement **`UserDetailsService`** when you have normal username and password logins and only the **user storage** is different, for example your own `customers` table. Spring's `DaoAuthenticationProvider` still does the password check for you.
 
 - Write a custom **`AuthenticationProvider`** when the **checking logic itself** is different: an API key, a one-time code or a call to an external system. Its `supports()` tells `ProviderManager` which token type it handles.
+
+## Security 3 — Username/password authentication flow
+
+**Answer:**
+- An **authentication filter** reads the username and password from the request: **`BasicAuthenticationFilter`** reads the `Authorization: Basic` header, and **`UsernamePasswordAuthenticationFilter`** reads a login form. It wraps them in an **unauthenticated `UsernamePasswordAuthenticationToken`** and passes it to the **`AuthenticationManager`**, which is a `ProviderManager`.
+
+- `ProviderManager` hands the token to **`DaoAuthenticationProvider`**. That provider loads the user with **`UserDetailsService.loadUserByUsername`**, compares the raw password with the stored hash using **`PasswordEncoder.matches`**, and checks the account flags: locked, disabled and expired. If everything passes, it returns a **new, authenticated token** with the user's authorities and the password erased.
+
+- The filter then stores that token in the **`SecurityContextHolder`**, so the rest of the request knows the user, and Spring publishes an **`AuthenticationSuccessEvent`**. If anything fails, an **`AuthenticationException`** such as `BadCredentialsException` is thrown, and the filter answers **401** for Basic or redirects to `/login?error` for form login.
+
+**Key points:**
+- **The full flow, step by step**:
+```
+Authorization: Basic Y2xlcms6Y2xlcmstcGFzcw==            (base64 of "clerk:clerk-pass")
+ → BasicAuthenticationFilter      builds UsernamePasswordAuthenticationToken("clerk", "clerk-pass")  [authenticated=false]
+ → ProviderManager                finds a provider whose supports() accepts that token type
+ → DaoAuthenticationProvider
+     → UserDetailsService.loadUserByUsername("clerk")    → UserDetails (hash "{bcrypt}$2a$10$...", ROLE_USER)
+     → check: locked? disabled? expired?                  → LockedException / DisabledException
+     → PasswordEncoder.matches("clerk-pass", hash)        → BadCredentialsException if false
+     → returns new token(principal=UserDetails, credentials=null, authorities=[ROLE_USER])  [authenticated=true]
+ → SecurityContextHolder.getContext().setAuthentication(token)  → controller sees "clerk"
+```
+
+- **Users from the database**: in a real app, `UserDetailsService` reads an **`app_users` table** through a JPA repository. It **only loads** the user and turns the entity into Spring's **`UserDetails`**, the object that holds the username, password hash, authorities and account flags. It throws **`UsernameNotFoundException`** when the user doesn't exist, and it **never checks the password** itself.
+```java
+public UserDetails loadUserByUsername(String username) {
+    AppUser user = appUserRepository.findByUsername(username)
+            .orElseThrow(() -> new UsernameNotFoundException(username));
+    return User.withUsername(user.getUsername())
+            .password(user.getPasswordHash())          // "{bcrypt}$2a$10$..."
+            .roles(user.getRoles().toArray(String[]::new))
+            .disabled(!user.isEnabled())
+            .accountLocked(user.isLocked())
+            .build();
+}
+```
+
+- **Wiring is automatic**: if there's **exactly one `UserDetailsService` bean** and one **`PasswordEncoder` bean**, Spring Security builds the `DaoAuthenticationProvider` from them for you. If you declare **two** `UserDetailsService` beans, for example a leftover `InMemoryUserDetailsManager` next to the JPA one, Spring can't choose, so it **skips** this auto-setup, logs a warning, and logins stop working.
+
+- **The password is never decrypted**: the database stores a **one-way hash** like BCrypt. On login, `PasswordEncoder.matches(raw, hash)` hashes the typed password with the **same salt**, which is stored inside the hash string, and compares the two results. The **`{bcrypt}` prefix** tells `DelegatingPasswordEncoder` which algorithm to use, so the algorithm can be changed later (Security 8).
+
+- **Unknown user and wrong password look the same**: `DaoAuthenticationProvider` turns `UsernameNotFoundException` into the **same `BadCredentialsException`** as a wrong password, so the response doesn't reveal which usernames exist. This is called **user enumeration protection**. It even runs a fake password check for unknown users, so the **response time** doesn't give it away either.
+
+- **Account status checks**: before the password is checked, a disabled account gives **`DisabledException`** and a locked one gives **`LockedException`**. Expired credentials give **`CredentialsExpiredException`** after the check. All of them are `AuthenticationException`s, so they produce a **401**, and Spring publishes a matching **failure event** like `AuthenticationFailureDisabledEvent`. That event is useful for audit logs or for counting failed logins to lock an account.
+
+**Follow-ups:**
+
+### Q: What's the difference between form login and HTTP Basic in this flow?
+- Both build the same `UsernamePasswordAuthenticationToken` and use the same `ProviderManager`, `DaoAuthenticationProvider` and `UserDetailsService`. Only the **filter** and what happens **after** login are different.
+
+- **Form login** (`UsernamePasswordAuthenticationFilter`) authenticates **once**, at `POST /login`, and saves the context in the **HTTP session**, so later requests are recognized by the `JSESSIONID` cookie. **HTTP Basic** sends the credentials on **every request** and is re-authenticated each time. That's simple for APIs and tools, but it runs the slow BCrypt check on every call, which is one reason real APIs use **tokens** (Security 9–11).
+
+---
+
+### Q: Why does UserDetailsService not check the password itself?
+- It's about **separation of responsibilities**: `UserDetailsService` only knows **where users are stored**, like a database, LDAP or memory, and `DaoAuthenticationProvider` with the `PasswordEncoder` knows **how to verify** them.
+
+- That way you can change the user store without touching the password logic, and Spring keeps the security-sensitive parts in its own code: the constant-time comparison, the fake check for unknown users and the account status checks.
+
+---
+
+### Q: What is the difference between UsernameNotFoundException and BadCredentialsException?
+- `UsernameNotFoundException` is thrown by **your** `UserDetailsService` when the username doesn't exist, and `BadCredentialsException` is thrown by the provider when the password doesn't match.
+
+- By default the provider **hides** `UsernameNotFoundException` and rethrows it as `BadCredentialsException` (`hideUserNotFoundExceptions = true`). So the client always gets the same generic 401 and can't use the login endpoint to find out which accounts exist.
