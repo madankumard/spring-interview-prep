@@ -101,7 +101,7 @@ logging:
     org.springframework.security.web.access.ExceptionTranslationFilter: TRACE
     org.springframework.security.web.access.intercept.AuthorizationFilter: TRACE
     com.shoplite.monitoring: DEBUG
-    com.shoplite.product.ProductLifecycleListener: DEBUG
+    #com.shoplite.product.ProductLifecycleListener: DEBUG
     org.hibernate.SQL: DEBUG
     org.springframework.orm.jpa.JpaTransactionManager: DEBUG
     org.springframework.jdbc.core.JdbcTemplate: DEBUG

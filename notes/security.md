@@ -20,7 +20,7 @@ Tomcat filter chain:  ... → DelegatingFilterProxy → ... → DispatcherServle
 
 - **`FilterChainProxy`, the single entry point**: it holds **all** `SecurityFilterChain` beans and uses the **first chain whose matcher matches** the request, ignoring the rest. It also does work that must happen for every request. It applies the **`HttpFirewall`**, which rejects suspicious URLs such as ones containing `..` or encoded slashes, and it **clears the `SecurityContext`** after the request, so one user's login never leaks into the next request on the same thread. That's why it's the best place to put a breakpoint when debugging security.
 
-- **`SecurityFilterChain`, your configuration**: in ShopLite it's the `@Bean` in `ActuatorSecurityConfig`. Every `http.xxx(...)` call **adds or configures a filter**: `httpBasic(...)` adds `BasicAuthenticationFilter`, `csrf(...)` configures `CsrfFilter`, and `authorizeHttpRequests(...)` configures `AuthorizationFilter`. Since **Spring Security 6**, this bean **replaces the removed `WebSecurityConfigurerAdapter`**.
+- **`SecurityFilterChain`, your configuration**: in ShopLite it's the `@Bean` in `SecurityConfig`. Every `http.xxx(...)` call **adds or configures a filter**: `httpBasic(...)` adds `BasicAuthenticationFilter`, `csrf(...)` configures `CsrfFilter`, and `authorizeHttpRequests(...)` configures `AuthorizationFilter`. Since **Spring Security 6**, this bean **replaces the removed `WebSecurityConfigurerAdapter`**.
 ```java
 @Bean
 SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -191,3 +191,70 @@ public UserDetails loadUserByUsername(String username) {
 - `UsernameNotFoundException` is thrown by **your** `UserDetailsService` when the username doesn't exist, and `BadCredentialsException` is thrown by the provider when the password doesn't match.
 
 - By default the provider **hides** `UsernameNotFoundException` and rethrows it as `BadCredentialsException` (`hideUserNotFoundExceptions = true`). So the client always gets the same generic 401 and can't use the login endpoint to find out which accounts exist.
+
+## Security 4 — Configuring with SecurityFilterChain; multiple chains
+
+**Answer:**
+- Since **Spring Security 6**, you configure security by declaring one or more **`SecurityFilterChain` `@Bean`s** built with **`HttpSecurity`**, using the **lambda DSL**. The old way of extending **`WebSecurityConfigurerAdapter`** was deprecated in 5.7 and **removed in 6.0**, and so were `antMatchers`/`authorizeRequests`, which became `requestMatchers`/`authorizeHttpRequests`.
+
+- You use **multiple chains** when different parts of the app need **different security setups**, not just different rules. For example, Actuator uses HTTP Basic with an ops role, the REST API is stateless with tokens, and a web UI uses form login with sessions and CSRF. Each chain gets a **`securityMatcher`** that says which requests it owns, and an **`@Order`**.
+
+- `FilterChainProxy` tries the chains **in `@Order` order** and uses only the **first chain whose `securityMatcher` matches**. So specific chains get a **lower order number**, and the **catch-all chain** without a `securityMatcher` must come **last**. Spring even fails at startup if a catch-all chain is placed before another chain.
+
+**Key points:**
+- **One chain = one bean**: every `@Bean` method gets its **own `HttpSecurity`** instance, configures it, and returns `http.build()`. Each call like `httpBasic()`, `csrf()` or `sessionManagement()` only affects **that** chain, so the API chain can be stateless with CSRF disabled while another chain keeps sessions and CSRF.
+```java
+@Bean
+@Order(2)
+SecurityFilterChain apiSecurityFilterChain(HttpSecurity http) throws Exception {
+    http.securityMatcher("/api/**")                              // this chain owns /api/** only
+        .authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
+                .anyRequest().authenticated())
+        .httpBasic(Customizer.withDefaults())
+        .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .csrf(AbstractHttpConfigurer::disable);
+    return http.build();
+}
+```
+
+- **`securityMatcher` vs `requestMatchers`**, a common confusion: **`securityMatcher(...)`** decides **whether this chain handles the request at all**, so it's how `FilterChainProxy` picks the chain. **`requestMatchers(...)`** inside `authorizeHttpRequests` defines **authorization rules within** the chain that was already picked. A request to `/actuator/metrics` never even reaches the API chain's rules.
+
+- **Order and the catch-all chain**: `@Order(1)` for Actuator, `@Order(2)` for `/api/**`, and a **last chain with no `securityMatcher`** for everything else. Without a `securityMatcher`, a chain matches **any request**. If such a chain had a lower order than another chain, that other chain could **never** be reached, so Spring refuses to start with *"A filter chain that matches any request ... has already been configured"*.
+
+- **Deny by default**: the catch-all chain should `permitAll` only the paths you really mean to expose and **`denyAll()`** everything else. That way, a new endpoint added outside `/api/**` by mistake is **blocked instead of public**, which is safer than ending with `anyRequest().permitAll()`.
+```java
+@Bean
+@Order(3)
+SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
+    http.authorizeHttpRequests(auth -> auth
+            .requestMatchers("/error", "/hello").permitAll()
+            .anyRequest().denyAll());
+    return http.build();
+}
+```
+
+- **Remember `/error`**: when an exception isn't handled by a `@RestControllerAdvice`, Tomcat **forwards** to Spring Boot's `/error` endpoint, and since Spring Security 6 that **error dispatch goes through security too**. If `/error` isn't permitted in the chain that matches it, the real error, like a 500 with a message, turns into an **empty 401/403**, which hides the actual problem.
+
+- **Each chain has its own filters**: the startup log shows one `Will secure <matcher> with filters: ...` line per chain. A chain without `httpBasic()` has **no `BasicAuthenticationFilter`**, so credentials sent to it are simply ignored. Its default **entry point** then answers **403** instead of 401 with `WWW-Authenticate`.
+
+**Follow-ups:**
+
+### Q: Why was WebSecurityConfigurerAdapter removed?
+- It forced you to **extend a class** and override `configure(HttpSecurity)`, which made it awkward to have several configurations and mixed security setup with inheritance. It also hid how the beans were created.
+
+- The **component-based** style uses plain `@Bean` methods that return a `SecurityFilterChain`, a `UserDetailsService` or a `PasswordEncoder`. That matches how the rest of Spring Boot is configured, and multiple chains become simply multiple beans with `@Order`.
+
+---
+
+### Q: When would you use multiple filter chains instead of one chain with more rules?
+- When the parts of the app need **different authentication mechanisms or session behavior**. Examples are a stateless JWT API next to a session-based admin UI with form login, or Actuator with Basic auth next to an OAuth2 resource server. One chain can't be both stateless and session-based, or both CSRF-protected and CSRF-disabled.
+
+- If only the **authorization rules** differ, for example "admins can delete, users can read", one chain with more `requestMatchers` rules is enough, and simpler.
+
+---
+
+### Q: What happens if a request matches none of the chains?
+- If every chain has a `securityMatcher` and none matches, the request goes through **without any security filters**, so it's completely unprotected, and Spring doesn't warn you.
+
+- That's why you add a **catch-all chain last**, with no `securityMatcher` and `denyAll()` for unknown paths. Every request is then handled by some chain.
