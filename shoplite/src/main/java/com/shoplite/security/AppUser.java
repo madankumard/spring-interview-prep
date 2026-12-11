@@ -45,4 +45,8 @@ public class AppUser {
     public boolean isEnabled() { return enabled; }
     public boolean isLocked() { return locked; }
     public Set<String> getRoles() { return roles; }
+
+    public void changePasswordHash(String newPasswordHash) {
+        this.passwordHash = newPasswordHash;
+    }
 }

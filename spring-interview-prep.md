@@ -268,7 +268,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **7.** 401 vs 403 — AuthenticationEntryPoint vs AccessDeniedHandler
 
 **Passwords**
-- [ ] **8.** PasswordEncoder / DelegatingPasswordEncoder, BCrypt/Argon2, salting
+- [x] **8.** PasswordEncoder / DelegatingPasswordEncoder, BCrypt/Argon2, salting
 
 **Stateful vs stateless**
 - [ ] ⭐ **9.** Session vs token auth; SessionCreationPolicy.STATELESS

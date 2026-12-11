@@ -438,3 +438,65 @@ http.httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
 - Only partly. A `@RestControllerAdvice` sees only exceptions thrown **inside Spring MVC**, like method-security denials. URL-level denials and failed logins happen in **filters**, before any controller runs, so the advice never sees them.
 
 - So the security filter chain needs the **entry point and access denied handler** anyway. Many teams route both through the same error format so all errors look alike.
+
+## Security 8 — PasswordEncoder / DelegatingPasswordEncoder, BCrypt/Argon2, salting
+
+**Answer:**
+- Passwords are never stored or encrypted, they're **hashed** with a **one-way, deliberately slow** function. At login, Spring hashes the typed password again and compares the two hashes with **`PasswordEncoder.matches(raw, stored)`**. The `PasswordEncoder` interface has `encode()` for saving a new password and `matches()` for checking one.
+
+- Spring's default is the **`DelegatingPasswordEncoder`**, which stores the algorithm as a **prefix** on the hash, like `{bcrypt}$2a$10$...`. It **encodes** new passwords with the current default (**BCrypt**) but can still **match** older hashes like `{pbkdf2}` or `{sha256}`, so you can change algorithms without resetting everyone's password.
+
+- Every modern algorithm adds a random **salt** per password, which is why the same password gives a **different hash** every time. The salt is stored **inside** the hash string, so no extra column is needed. Good choices today are **Argon2id**, **BCrypt**, scrypt or PBKDF2, never plain MD5 or SHA-256.
+
+**Key points:**
+- **Why slow hashing**: a fast hash like SHA-256 lets an attacker with a stolen database try **billions of guesses per second** on a GPU. BCrypt and Argon2 have a **work factor** that makes each check take around 100–500 ms. A user doesn't notice that once at login, but it makes brute force impractical.
+
+- **What a BCrypt hash contains**: `{bcrypt}$2a$12$<22-char salt><31-char hash>`. `{bcrypt}` is the delegating prefix, `2a` the BCrypt version, **`12` the cost**, meaning 2¹² rounds, and then the salt and the hash. Each +1 in cost **doubles** the time.
+
+- **Salting**: a salt is a random value mixed in before hashing. It stops **rainbow tables** (precomputed hash lists) from working and makes two users with the same password get **different hashes**, so cracking one doesn't reveal the other. Spring generates it automatically, so you never handle salts yourself.
+
+- **Configuring the encoder**: `PasswordEncoderFactories.createDelegatingPasswordEncoder()` gives BCrypt with cost 10. To raise the cost or change the default algorithm, build the `DelegatingPasswordEncoder` yourself and keep the old ids in the map, so existing hashes still match.
+```java
+@Bean
+PasswordEncoder passwordEncoder() {
+    String defaultId = "bcrypt";
+    Map<String, PasswordEncoder> encoders = Map.of(
+            "bcrypt", new BCryptPasswordEncoder(12),
+            "pbkdf2", Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8());
+    return new DelegatingPasswordEncoder(defaultId, encoders);
+}
+```
+
+- **Upgrading hashes on login**: implement **`UserDetailsPasswordService`** next to your `UserDetailsService`. After a successful login, `DaoAuthenticationProvider` asks the encoder **`upgradeEncoding(storedHash)`**. That's true for an old algorithm or a lower cost, and then Spring re-hashes the **raw password it just checked** and calls `updatePassword` to save it. This is the only moment you have the plain password, so this **lazy migration** is how you move users to a stronger hash.
+```java
+@Override
+@Transactional
+public UserDetails updatePassword(UserDetails user, String newEncodedPassword) {
+    appUserRepository.findByUsername(user.getUsername())
+            .ifPresent(appUser -> appUser.changePasswordHash(newEncodedPassword));
+    return User.withUserDetails(user).password(newEncodedPassword).build();
+}
+```
+
+- **Argon2 vs BCrypt**: **Argon2id** won the Password Hashing Competition and is OWASP's first choice, because it's **memory-hard** and therefore expensive on GPUs. In Spring it's `Argon2PasswordEncoder.defaultsForSpring5_8()` and needs **Bouncy Castle** on the classpath. **BCrypt** is still perfectly acceptable, it's Spring's default, and it limits passwords to **72 bytes**.
+
+**Follow-ups:**
+
+### Q: Why not just encrypt passwords?
+- Encryption is **reversible**: anyone who gets the key, an insider or an attacker who breaches the server, can decrypt **every** password. Hashing is **one-way**, so the system can check a password but can never recover it.
+
+- That's also why "forgot password" flows send a **reset link** and never your old password.
+
+---
+
+### Q: How would you migrate users from MD5 hashes to BCrypt?
+- Keep the old encoder in the `DelegatingPasswordEncoder` map under its id (for example `{MD5}`), so old users can still log in. Set **BCrypt as the default** for encoding.
+
+- Implement **`UserDetailsPasswordService`**, so each user's hash is **re-encoded on their next successful login**. For users who never come back, you can wrap the old hash inside BCrypt, i.e. bcrypt(md5) as a one-off batch, or force a password reset.
+
+---
+
+### Q: How do you choose the BCrypt cost factor?
+- Pick the **highest cost** that keeps a single check at about **a few hundred milliseconds** on your production hardware, and raise it over the years as hardware gets faster. The cost is stored in each hash, so old and new costs can coexist.
+
+- Remember that with **Basic auth every request** does this check. That's a big reason APIs exchange the password once for a **token**: a token is checked quickly, without re-hashing the password.

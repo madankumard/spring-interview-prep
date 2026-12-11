@@ -1,18 +1,16 @@
 package com.shoplite.security;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.security.core.userdetails.User;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.core.userdetails.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
 @Service
-public class JpaUserDetailsService implements UserDetailsService {
+public class JpaUserDetailsService implements UserDetailsService, UserDetailsPasswordService {
 
     private static final Logger log = LoggerFactory.getLogger(JpaUserDetailsService.class);
 
@@ -44,6 +42,16 @@ public class JpaUserDetailsService implements UserDetailsService {
                 .disabled(!user.isEnabled())
                 .accountLocked(user.isLocked())
                 .build();
+    }
+
+    @Override
+    @Transactional
+    public UserDetails updatePassword(UserDetails user, String newEncodedPassword) {
+        AppUser appUser = appUserRepository.findByUsername(user.getUsername())
+                .orElseThrow(() -> new UsernameNotFoundException("User not found: " + user.getUsername()));
+        appUser.changePasswordHash(newEncodedPassword);
+        log.info("Upgraded password hash for '{}' to the current encoding", user.getUsername());
+        return User.withUserDetails(user).password(newEncodedPassword).build();
     }
 
     private Set<String> toAuthorities(Set<String> roles) {
