@@ -98,6 +98,7 @@ logging:
     org.springframework.security.web.authentication.www.BasicAuthenticationFilter: DEBUG
     org.springframework.security.web.DefaultSecurityFilterChain: DEBUG
     org.springframework.security.web.FilterChainProxy: DEBUG
+    org.springframework.security.authorization.method: DEBUG
     org.springframework.security.web.access.ExceptionTranslationFilter: TRACE
     org.springframework.security.web.access.intercept.AuthorizationFilter: TRACE
     com.shoplite.monitoring: DEBUG

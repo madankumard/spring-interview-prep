@@ -69,10 +69,10 @@ You don't need to do them separately — answering the questions in order covers
 - [x] Prove self-invocation skips advice
 
 ### Phase 5 — Security (3–4 days) → Security section
-- [ ] SecurityFilterChain bean (no WebSecurityConfigurerAdapter)
+- [x] SecurityFilterChain bean (no WebSecurityConfigurerAdapter)
 - [x] Users in DB via UserDetailsService + BCrypt
 - [ ] Stateless JWT using OAuth2 Resource Server (issue tokens from an auth endpoint or Keycloak)
-- [ ] Roles vs authorities; @PreAuthorize on service methods
+- [x] Roles vs authorities; @PreAuthorize on service methods
 - [ ] Custom AuthenticationEntryPoint (401) and AccessDeniedHandler (403)
 - [ ] CORS config for a frontend origin; explain why CSRF is disabled for stateless API
 - [ ] Rate-limit login attempts
@@ -260,11 +260,11 @@ You don't need to do them separately — answering the questions in order covers
 - [x] ⭐ **1.** Filter chain — DelegatingFilterProxy → FilterChainProxy → SecurityFilterChain
 - [x] ⭐ **2.** Core components — SecurityContextHolder, Authentication, AuthenticationManager, ProviderManager (supports()), AuthenticationProvider, UserDetailsService; ThreadLocal with @Async and virtual threads
 - [x] ⭐ **3.** Username/password authentication flow
-- [ ] ⭐ **4.** Configuring with SecurityFilterChain; multiple chains
+- [x] ⭐ **4.** Configuring with SecurityFilterChain; multiple chains
 
 **Authorization**
-- [ ] **5.** URL authorization — authorizeHttpRequests, requestMatchers; Role vs Authority (ROLE_ prefix)
-- [ ] ⭐ **6.** Method security — @EnableMethodSecurity, @PreAuthorize vs @Secured
+- [x] **5.** URL authorization — authorizeHttpRequests, requestMatchers; Role vs Authority (ROLE_ prefix)
+- [x] ⭐ **6.** Method security — @EnableMethodSecurity, @PreAuthorize vs @Secured
 - [ ] **7.** 401 vs 403 — AuthenticationEntryPoint vs AccessDeniedHandler
 
 **Passwords**

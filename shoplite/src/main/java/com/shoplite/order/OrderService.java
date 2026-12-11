@@ -13,6 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.*;
+import org.springframework.security.access.annotation.Secured;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -93,6 +95,7 @@ public class OrderService {
         return orderRepository.findAll(pageable).map(OrderResponse::from);
     }
 
+    @PreAuthorize("hasRole('ADMIN') or #customerEmail == authentication.name")
     public List<OrderResponse> findOrderHistory(String customerEmail) {
         return orderRepository.findWithItemsByCustomerEmail(customerEmail).stream()
                 .map(OrderResponse::from)
@@ -151,6 +154,7 @@ public class OrderService {
     }
 
     @Transactional
+    @Secured("ROLE_ADMIN")
     public boolean deleteOrder(Long id) {
         return orderRepository.findById(id)
                 .map(order -> {

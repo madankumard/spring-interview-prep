@@ -258,3 +258,125 @@ SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Excepti
 - If every chain has a `securityMatcher` and none matches, the request goes through **without any security filters**, so it's completely unprotected, and Spring doesn't warn you.
 
 - That's why you add a **catch-all chain last**, with no `securityMatcher` and `denyAll()` for unknown paths. Every request is then handled by some chain.
+
+## Security 5 — URL authorization — authorizeHttpRequests, requestMatchers; Role vs Authority (ROLE_ prefix)
+
+**Answer:**
+- URL authorization is configured with **`authorizeHttpRequests`** in a `SecurityFilterChain`. Each rule pairs a **`requestMatchers(...)`** pattern, optionally with an HTTP method, with a check like `permitAll()`, `authenticated()`, `hasRole(...)` or `hasAuthority(...)`. The checks run in the **`AuthorizationFilter`**, the last filter in the chain.
+
+- Rules are checked **top to bottom and the first match wins**, so specific rules go first and **`anyRequest()`** goes last. If no rule allows the request, it gets a **401** for an anonymous user or a **403** for a logged-in user.
+
+- An **authority** is just a string the user has, like `order:cancel`. A **role** is an authority whose name starts with **`ROLE_`**. `hasRole("ADMIN")` really checks for the authority `ROLE_ADMIN`, while `hasAuthority("order:cancel")` checks the exact string.
+
+**Key points:**
+- **The old API is gone**: `authorizeRequests()`, `antMatchers()` and `mvcMatchers()` were replaced in Spring Security 6 by **`authorizeHttpRequests()`** and **`requestMatchers()`**. `requestMatchers` uses Spring MVC's **path patterns** when MVC is on the classpath, so `/api/orders` and `/api/orders/` are matched the way the controller sees them.
+```java
+http.authorizeHttpRequests(auth -> auth
+        .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
+        .requestMatchers(HttpMethod.DELETE, "/api/orders/**").hasAuthority("order:cancel")
+        .anyRequest().authenticated());
+```
+
+- **Order matters, first match wins**: `POST /api/products/**` would also match `POST /api/products/1/reviews`. So the narrower reviews rule must come **before** the broad "admins write products" rule, or customers could never post a review. Putting any rule **after `anyRequest()`** fails at startup with *"Can't configure requestMatchers after anyRequest"*.
+
+- **`hasRole` adds the prefix for you**: `hasRole("ADMIN")` and `hasAuthority("ROLE_ADMIN")` are the same check. Passing `hasRole("ROLE_ADMIN")` fails at startup because Spring would look for `ROLE_ROLE_ADMIN`, and it tells you *"should not start with ROLE_ since it is automatically prepended"*.
+
+- **Where authorities come from**: the `UserDetailsService` builds them. `User.withUsername(...).roles("ADMIN")` stores `ROLE_ADMIN`, and `.authorities("order:cancel")` stores the exact string. The two methods **overwrite each other**, so when you need both, put everything in one `.authorities(...)` call.
+```java
+List<String> authorities = new ArrayList<>();
+for (String role : user.getRoles()) {
+    authorities.add("ROLE_" + role);
+    authorities.addAll(PERMISSIONS_BY_ROLE.getOrDefault(role, Set.of()));
+}
+return User.withUsername(user.getUsername())
+        .password(user.getPasswordHash())
+        .authorities(authorities.toArray(String[]::new))
+        .build();
+```
+
+- **Roles vs permissions in practice**: **roles** are coarse groups of people (`USER`, `ADMIN`), while **permissions** are fine-grained actions (`product:write`, `order:cancel`). Checking permissions in the rules means that giving a new role a capability is a **data change**, not a code change to every security rule.
+
+- **Other checks**: `hasAnyRole("USER", "ADMIN")`, `hasAnyAuthority(...)`, `denyAll()`, and **`access(...)`** with a custom `AuthorizationManager` for logic like "only from the internal network". URL rules protect **endpoints**. For rules that depend on the data, like "only the order's owner", you use **method security** (`@PreAuthorize`).
+
+**Follow-ups:**
+
+### Q: What's the difference between hasRole and hasAuthority?
+- Both check the user's **granted authorities**, the list of strings on the `Authentication`. `hasAuthority("X")` checks for exactly `X`.
+
+- `hasRole("X")` checks for **`ROLE_X`**, since a role is just an authority with the `ROLE_` prefix by convention. The prefix lets you tell coarse roles apart from fine-grained permissions in the same list.
+
+---
+
+### Q: Why do you get a 403 even though the user has the role?
+- The most common cause is a **prefix mismatch**: the DB or the token stores `ADMIN` but the rule says `hasRole("ADMIN")`, which looks for `ROLE_ADMIN`. You either add the prefix when building authorities, or use `hasAuthority("ADMIN")`.
+
+- Another cause is **rule order**: a broader rule higher up matched first. With OAuth2 JWTs, scopes become **`SCOPE_xxx`** authorities, so `hasRole` won't match them either.
+
+---
+
+### Q: Should authorization be done at URL level or method level?
+- **URL rules** are a good first line of defense: they're all in one place and they block whole areas early, for example "everything under `/api/admin` needs ADMIN".
+
+- **Method security** sits closer to the business logic. It works no matter which controller or URL calls the method, and it can check the actual data, like the order owner. Real apps usually use **both**.
+
+## Security 6 — Method security — @EnableMethodSecurity, @PreAuthorize vs @Secured
+
+**Answer:**
+- **Method security** puts authorization checks on **service methods** instead of URLs. You turn it on with **`@EnableMethodSecurity`** on a configuration class and then annotate methods with `@PreAuthorize`, `@PostAuthorize`, `@Secured` and so on. Spring wraps the bean in an **AOP proxy** that checks the rule before (or after) the method runs and throws **`AccessDeniedException`** if it fails.
+
+- **`@PreAuthorize`** takes a **SpEL expression**, so it can check roles, authorities and **method arguments**, like `hasRole('ADMIN') or #customerEmail == authentication.name`. **`@Secured`** only takes a **list of role names** like `"ROLE_ADMIN"`, with no expressions, and must be enabled with `securedEnabled = true`.
+
+- It complements URL rules: URL rules block whole areas early, and method security protects the **business operation itself**, no matter which controller, scheduled job or listener calls it. It's also the place for **data-based rules** like "only the owner can see this".
+
+**Key points:**
+- **What changed**: `@EnableGlobalMethodSecurity` is **deprecated**. Its replacement, **`@EnableMethodSecurity`**, has `prePostEnabled` **on by default**, uses the newer `AuthorizationManager` API, and can be put on any `@Configuration` class.
+```java
+@Configuration
+@EnableMethodSecurity(securedEnabled = true)
+public class SecurityConfig { ... }
+```
+
+- **`@PreAuthorize` with arguments**: `#name` refers to a method parameter (this needs the `-parameters` compiler flag, which the Spring Boot parent turns on), and **`authentication`** is the current user. That lets one annotation express "admins see everything, customers see only their own".
+```java
+@PreAuthorize("hasRole('ADMIN') or #customerEmail == authentication.name")
+public List<OrderResponse> findOrderHistory(String customerEmail) { ... }
+```
+
+- **`@Secured` is simpler but limited**: it takes role or authority names and checks that the user has **any one** of them. It can't combine conditions or look at arguments, so `@PreAuthorize` is the usual choice. JSR-250's **`@RolesAllowed`** (`jsr250Enabled = true`) is the standard Jakarta equivalent of `@Secured`.
+```java
+@Secured("ROLE_ADMIN")
+public boolean deleteOrder(Long id) { ... }
+```
+
+- **`@PostAuthorize`** runs **after** the method and can check the result through **`returnObject`**, for example "the loaded order must belong to the caller". The method has already run, so use it only for **reads**, never for methods with side effects.
+
+- **It's AOP, so the AOP rules apply**: the check runs only when the call goes **through the proxy**. A **self-invocation** like `this.deleteOrder(id)` inside the same class skips it, and so do `private` methods. Without `@EnableMethodSecurity` the annotations are **silently ignored**, with no error at all.
+
+- **Exception handling gotcha**: the `AccessDeniedException` is thrown **inside the controller call**, so a `@RestControllerAdvice` with a catch-all `@ExceptionHandler(Exception.class)` turns it into a **500**. Rethrow security exceptions from the advice so the **`ExceptionTranslationFilter`** can answer with a proper 401 or 403.
+```java
+@ExceptionHandler({AccessDeniedException.class, AuthenticationException.class})
+public void rethrowSecurityException(RuntimeException ex) {
+    throw ex;
+}
+```
+
+**Follow-ups:**
+
+### Q: What's the difference between @PreAuthorize and @PostAuthorize?
+- **`@PreAuthorize`** checks the rule **before** the method runs, so a denied call never touches the database. It can use the method **arguments**.
+
+- **`@PostAuthorize`** checks **after** the method returns and can use the **`returnObject`**, which is useful when you can only decide once the data is loaded. Because the method has already run, it's only safe for **read-only** methods.
+
+---
+
+### Q: Why would you use method security if you already have URL rules?
+- URL rules depend on **how** a method is reached. If a new endpoint, a scheduled job or a message listener calls the same service method, the URL rule doesn't protect it.
+
+- Method security guards the **operation itself**, and it can check **data**, like whether the order belongs to the caller. URL rules can only see the path and the HTTP method.
+
+---
+
+### Q: Why is my @PreAuthorize being ignored?
+- The usual causes are a missing **`@EnableMethodSecurity`**, or a call that **bypasses the proxy**: a self-invocation inside the same class, a `private` method, or an object created with `new` instead of injected by Spring.
+
+- These are the same proxy limits as `@Transactional`, because method security is implemented with the same **Spring AOP** proxies.

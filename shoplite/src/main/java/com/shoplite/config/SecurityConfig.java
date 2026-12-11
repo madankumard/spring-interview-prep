@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -14,6 +15,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
+@EnableMethodSecurity(securedEnabled = true)
 public class SecurityConfig {
 
     @Bean
@@ -34,7 +36,19 @@ public class SecurityConfig {
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http) throws Exception {
         http.securityMatcher("/api/**")
                 .authorizeHttpRequests(auth -> auth
+                        // catalog: public reads
                         .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
+                        // reviews: narrower than the product-write rule below, so it must come first
+                        .requestMatchers(HttpMethod.POST, "/api/products/*/reviews").hasAuthority("review:create")
+                        // catalog writes: admins only
+                        .requestMatchers(HttpMethod.POST, "/api/products/**").hasAuthority("product:write")
+                        .requestMatchers(HttpMethod.PUT, "/api/products/**").hasAuthority("product:write")
+                        .requestMatchers(HttpMethod.PATCH, "/api/products/**").hasAuthority("product:write")
+                        .requestMatchers(HttpMethod.DELETE, "/api/products/**").hasAuthority("product:write")
+                        // orders: coarse URL gate; finer rules live on OrderService methods
+                        .requestMatchers(HttpMethod.POST, "/api/orders").hasAuthority("order:create")
+                        .requestMatchers("/api/orders/**").hasAnyRole("USER", "ADMIN")
+                        // everything else (incl. /api/payments/**): logged in; PaymentAttemptService enforces payment:read
                         .anyRequest().authenticated())
                 .httpBasic(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

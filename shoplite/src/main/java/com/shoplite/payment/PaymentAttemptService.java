@@ -2,6 +2,7 @@ package com.shoplite.payment;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +37,7 @@ public class PaymentAttemptService {
     }
 
     @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('payment:read')")
     public List<PaymentAttemptResponse> findByReference(String reference) {
         return repository.findByReferenceOrderByAttemptedAtAsc(reference).stream()
                 .map(PaymentAttemptResponse::from)
