@@ -73,7 +73,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] Users in DB via UserDetailsService + BCrypt
 - [ ] Stateless JWT using OAuth2 Resource Server (issue tokens from an auth endpoint or Keycloak)
 - [x] Roles vs authorities; @PreAuthorize on service methods
-- [ ] Custom AuthenticationEntryPoint (401) and AccessDeniedHandler (403)
+- [x] Custom AuthenticationEntryPoint (401) and AccessDeniedHandler (403)
 - [ ] CORS config for a frontend origin; explain why CSRF is disabled for stateless API
 - [ ] Rate-limit login attempts
 
@@ -265,7 +265,7 @@ You don't need to do them separately — answering the questions in order covers
 **Authorization**
 - [x] **5.** URL authorization — authorizeHttpRequests, requestMatchers; Role vs Authority (ROLE_ prefix)
 - [x] ⭐ **6.** Method security — @EnableMethodSecurity, @PreAuthorize vs @Secured
-- [ ] **7.** 401 vs 403 — AuthenticationEntryPoint vs AccessDeniedHandler
+- [x] **7.** 401 vs 403 — AuthenticationEntryPoint vs AccessDeniedHandler
 
 **Passwords**
 - [ ] **8.** PasswordEncoder / DelegatingPasswordEncoder, BCrypt/Argon2, salting

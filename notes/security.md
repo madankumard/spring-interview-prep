@@ -380,3 +380,61 @@ public void rethrowSecurityException(RuntimeException ex) {
 - The usual causes are a missing **`@EnableMethodSecurity`**, or a call that **bypasses the proxy**: a self-invocation inside the same class, a `private` method, or an object created with `new` instead of injected by Spring.
 
 - These are the same proxy limits as `@Transactional`, because method security is implemented with the same **Spring AOP** proxies.
+
+## Security 7 — 401 vs 403 — AuthenticationEntryPoint vs AccessDeniedHandler
+
+**Answer:**
+- **401 Unauthorized** means **"I don't know who you are"**: no credentials, wrong credentials, or an expired token. **403 Forbidden** means **"I know who you are, but you're not allowed to do this"**. The names are confusing because 401 is really about **authentication** and 403 about **authorization**.
+
+- When a request is denied, the **`ExceptionTranslationFilter`** catches the exception and picks a handler. For an **`AuthenticationException`**, or an `AccessDeniedException` for an **anonymous** user, it calls the **`AuthenticationEntryPoint`**, which answers 401. For an `AccessDeniedException` for a **logged-in** user, it calls the **`AccessDeniedHandler`**, which answers 403.
+
+- The defaults return an **empty body** or Boot's generic error page, so REST APIs usually register their own entry point and handler that return a consistent **JSON error** (for example `application/problem+json`). They're configured with **`exceptionHandling(...)`** on the `SecurityFilterChain`.
+
+**Key points:**
+- **AuthenticationEntryPoint**: its `commence()` method starts authentication, so it tells the client how to log in. For Basic auth that means a **401** with a **`WWW-Authenticate: Basic realm="..."`** header, which the HTTP spec requires on every 401. For form login, the default entry point **redirects to the login page** instead.
+```java
+@Override
+public void commence(HttpServletRequest request, HttpServletResponse response,
+                     AuthenticationException ex) throws IOException {
+    response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"ShopLite\"");
+    problemWriter.write(request, response, HttpStatus.UNAUTHORIZED, "unauthorized",
+            "Authentication is required to access this resource.");
+}
+```
+
+- **AccessDeniedHandler**: its `handle()` method runs only when the user **is authenticated** but fails an authorization check. That can be a URL rule in the `AuthorizationFilter` or a method-security annotation like `@PreAuthorize`. It's a good place to **log who** was denied, which helps with audits.
+
+- **Registering them**: set both in `exceptionHandling(...)`. Also pass the entry point to **`httpBasic(...)`**, because `BasicAuthenticationFilter` calls **its own** entry point directly when the password is wrong, without going through `ExceptionTranslationFilter`.
+```java
+http.httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
+    .exceptionHandling(ex -> ex
+            .authenticationEntryPoint(entryPoint)
+            .accessDeniedHandler(accessDeniedHandler));
+```
+
+- **Anonymous users get 401, not 403**: an unauthenticated request runs as an **`AnonymousAuthenticationToken`**. When that "user" is denied, `ExceptionTranslationFilter` sees it's anonymous and calls the **entry point**, because logging in might fix the problem. A logged-in user gets the **access denied handler**, because logging in again wouldn't help.
+
+- **Don't leak details**: return a generic message like *"Authentication is required"*. Don't say whether the **username exists** or which authority is missing, since that helps attackers enumerate users and permissions. Log the details on the server instead.
+
+- **Method security exceptions must reach the filter**: an `AccessDeniedException` from `@PreAuthorize` is thrown inside the controller call. If a `@RestControllerAdvice` catches it first, the entry point and handler never run, so either **rethrow** it from the advice or map it there to the same JSON.
+
+**Follow-ups:**
+
+### Q: Where do these handlers sit in the filter chain?
+- They're called by **`ExceptionTranslationFilter`**, which sits right **before the `AuthorizationFilter`**. It wraps the rest of the chain in a try/catch, so when authorization throws, it can turn the exception into a 401 or 403 response.
+
+- Exceptions thrown **before** it, for example inside `BasicAuthenticationFilter` on a bad password, never reach it. That's why the Basic filter has its own entry point.
+
+---
+
+### Q: Why would you return 404 instead of 403?
+- Sometimes even telling a user that a resource **exists** leaks information, for example another customer's order ID. Returning **404** for "exists but not yours" hides that, and GitHub does this for private repositories.
+
+- It's a deliberate design choice, usually made in the service or with `@PostAuthorize`. The default 403 isn't wrong.
+
+---
+
+### Q: Can you handle these in @RestControllerAdvice instead?
+- Only partly. A `@RestControllerAdvice` sees only exceptions thrown **inside Spring MVC**, like method-security denials. URL-level denials and failed logins happen in **filters**, before any controller runs, so the advice never sees them.
+
+- So the security filter chain needs the **entry point and access denied handler** anyway. Many teams route both through the same error format so all errors look alike.
