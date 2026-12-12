@@ -500,3 +500,60 @@ public UserDetails updatePassword(UserDetails user, String newEncodedPassword) {
 - Pick the **highest cost** that keeps a single check at about **a few hundred milliseconds** on your production hardware, and raise it over the years as hardware gets faster. The cost is stored in each hash, so old and new costs can coexist.
 
 - Remember that with **Basic auth every request** does this check. That's a big reason APIs exchange the password once for a **token**: a token is checked quickly, without re-hashing the password.
+
+## Security 9 — Session vs token auth; SessionCreationPolicy.STATELESS
+
+**Answer:**
+- With **session-based** (stateful) auth, the user logs in once and the server keeps the logged-in `SecurityContext` in an **`HttpSession`** in its memory. The browser gets back only a random **`JSESSIONID` cookie** and sends it on every request, and the server looks the session up by that ID.
+
+- With **token-based** (stateless) auth, the server **remembers nothing** between requests. Every request carries its own proof, usually a signed **JWT** in `Authorization: Bearer ...` (or Basic credentials), and the server verifies it each time.
+
+- **`SessionCreationPolicy.STATELESS`** tells Spring Security never to **create or use** an `HttpSession` for storing the security context. It's what you set on a token-based API. Session-based login suits **server-rendered web apps** in a browser, and tokens suit **REST APIs**, mobile apps and microservices.
+
+**Key points:**
+- **The four policies**: **`IF_REQUIRED`** (the default) creates a session only when needed, for example after a form login. **`ALWAYS`** creates one on every request. **`NEVER`** won't create one but uses an existing one. **`STATELESS`** never creates or uses one for security.
+```java
+http.sessionManagement(session -> session
+        .sessionCreationPolicy(SessionCreationPolicy.STATELESS));
+```
+
+- **Sessions in practice**: after a **form login**, Spring saves the `SecurityContext` in the session. On later requests the **`SecurityContextHolderFilter`** loads it back, so the password isn't checked again. Spring also **changes the session ID at login** (**session fixation protection**), so an attacker who planted a session ID before login can't reuse it.
+
+- **Downsides of sessions**: the session lives in **one server's memory**. With several instances you need **sticky sessions** or a shared store like **Spring Session with Redis**. Because the browser sends cookies automatically, session apps also need **CSRF protection**.
+
+- **Downsides of tokens**: a self-contained JWT is valid until it **expires**, so **logout and revocation** are hard. You use short-lived access tokens plus refresh tokens, or a denylist. Tokens are also bigger than a session ID, and if one is stolen it works from anywhere until it expires.
+
+- **Cookie hardening for sessions**: the `JSESSIONID` cookie **is** the credential, so it should be **`HttpOnly`** (JavaScript can't read it, which helps against XSS), **`Secure`** (sent only over HTTPS) and **`SameSite=Lax/Strict`** (helps against CSRF), with an idle **timeout**.
+```yaml
+server:
+  servlet:
+    session:
+      timeout: 15m
+      cookie:
+        http-only: true
+        secure: true
+        same-site: lax
+```
+
+- **Mixing both is common**: a **stateless `/api/**` chain** for clients and a **session-based chain** with form login for an admin UI, each with its own `SecurityFilterChain` and its own session policy.
+
+**Follow-ups:**
+
+### Q: Why is CSRF protection usually disabled for stateless APIs?
+- CSRF works because the browser **automatically attaches cookies** to a request that another site triggers. With a token in the `Authorization` header there's nothing automatic to abuse, because the attacker's page can't read or attach your token.
+
+- So `csrf().disable()` is safe **only** when authentication doesn't rely on cookies. If you store a JWT in a cookie, you need CSRF protection again.
+
+---
+
+### Q: How do you scale session-based apps horizontally?
+- **Sticky sessions** make the load balancer send each user to the same instance. That's simple, but a user's session is lost if the instance dies.
+
+- **Spring Session** moves the `HttpSession` into **Redis** or a database, so any instance can serve any user. You add the dependency, and the code using `HttpSession` stays the same.
+
+---
+
+### Q: Does STATELESS mean the app never creates any session?
+- It means **Spring Security** won't create or use a session for the security context. Other code, like your own controller calling `request.getSession()`, can still create one.
+
+- It also turns off things that depend on the session, like **saving the original request** to redirect back after login. That's why **form login doesn't work** with `STATELESS`.

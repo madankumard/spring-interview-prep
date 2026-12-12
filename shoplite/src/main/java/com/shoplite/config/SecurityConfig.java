@@ -2,6 +2,8 @@ package com.shoplite.config;
 
 import com.shoplite.security.RestAccessDeniedHandler;
 import com.shoplite.security.RestAuthenticationEntryPoint;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,6 +28,7 @@ public class SecurityConfig {
 
     private static final String DEFAULT_ENCODING_ID = "bcrypt";
     private static final int BCRYPT_STRENGTH = 12;
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
     @Bean
     @Order(1)
@@ -72,9 +75,26 @@ public class SecurityConfig {
 
     @Bean
     @Order(3)
+    SecurityFilterChain adminSecurityFilterChain(HttpSecurity http) throws Exception {
+        http.securityMatcher("/admin/**","/login","/logout")
+                .authorizeHttpRequests(auth -> auth
+                        .anyRequest().hasRole("ADMIN"))
+                .formLogin(form -> form
+                        .defaultSuccessUrl("/admin/session", true)
+                        .permitAll())
+                .logout(logout -> logout
+                        .logoutSuccessUrl("/login?logout")
+                        .permitAll())
+                .sessionManagement(session -> session
+                        .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
+        return http.build();
+    }
+
+    @Bean
+    @Order(4)
     SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(auth -> auth
-                .requestMatchers("/error","/hello").permitAll()
+                .requestMatchers("/error","/hello","/favicon.ico").permitAll()
                 .anyRequest().denyAll());
         return http.build();
     }
