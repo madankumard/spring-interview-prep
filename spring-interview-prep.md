@@ -272,7 +272,7 @@ You don't need to do them separately — answering the questions in order covers
 
 **Stateful vs stateless**
 - [x] ⭐ **9.** Session vs token auth; SessionCreationPolicy.STATELESS
-- [ ] ⭐ **10.** JWT structure (header, payload, signature); signed vs encrypted
+- [x] ⭐ **10.** JWT structure (header, payload, signature); signed vs encrypted
 - [ ] ⭐ **11.** Implementing JWT — custom filter vs OAuth2 Resource Server
 - [ ] **12.** Access vs refresh tokens, expiry, revocation; logout in stateless vs stateful apps
 

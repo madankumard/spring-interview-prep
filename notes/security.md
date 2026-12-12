@@ -557,3 +557,57 @@ server:
 - It means **Spring Security** won't create or use a session for the security context. Other code, like your own controller calling `request.getSession()`, can still create one.
 
 - It also turns off things that depend on the session, like **saving the original request** to redirect back after login. That's why **form login doesn't work** with `STATELESS`.
+
+## Security 10 — JWT structure (header, payload, signature); signed vs encrypted
+
+**Answer:**
+- A **JWT (JSON Web Token)** is a compact token made of **three Base64URL-encoded parts separated by dots**: `header.payload.signature`. The **header** says how the token is signed (for example `{"alg":"RS256","kid":"..."}`). The **payload** holds the **claims**, which are facts about the user like `sub`, `exp` and roles. The **signature** proves the first two parts were created by the issuer and **haven't been changed**.
+
+- A normal JWT is **signed, not encrypted** (technically a **JWS**). Anyone who has the token can **Base64-decode and read** the payload, but nobody can **change** it without breaking the signature. So it gives you **integrity and authenticity**, not **confidentiality**: never put passwords or sensitive personal data in it.
+
+- An **encrypted JWT (JWE)** has **five parts**, and its payload can only be read with the decryption key. It's used when the claims themselves are secret. Most APIs only need signed tokens sent over **HTTPS**, since HTTPS already hides the token in transit.
+
+**Key points:**
+- **Standard claims** (registered claim names): **`iss`** is the issuer (who created the token), **`sub`** the subject (usually the user ID or username), **`aud`** the audience (which API the token is for), **`exp`** the expiry time, **`iat`** when it was issued, **`nbf`** "not valid before", and **`jti`** a unique token ID, useful for revocation. You can add your own **custom claims**, like `authorities`.
+```json
+{ "iss": "http://localhost:8080", "sub": "clerk", "aud": ["shoplite-api"],
+  "iat": 1765512000, "exp": 1765512900, "jti": "6f1c...", "authorities": ["ROLE_USER", "order:create"] }
+```
+
+- **Symmetric vs asymmetric signing**: **HS256** uses **one shared secret** to both sign and verify, so every service that verifies tokens could also **create** them. **RS256/ES256** sign with a **private key** that only the issuer has, and verify with a **public key** that you can share freely, which is why they're the standard choice for many services.
+
+- **Issuing a token in Spring**: `JwtEncoder` (backed by **Nimbus JOSE + JWT**) takes a `JwsHeader` and a `JwtClaimsSet` and returns the signed compact string. The **`kid`** (key ID) in the header tells verifiers **which key** to use, which makes **key rotation** possible.
+```java
+JwtClaimsSet claims = JwtClaimsSet.builder()
+        .issuer(issuer).subject(authentication.getName()).audience(List.of(audience))
+        .issuedAt(now).expiresAt(now.plus(ttl)).id(UUID.randomUUID().toString())
+        .claim("authorities", authorities)
+        .build();
+JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).keyId(keyId).build();
+String token = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+```
+
+- **How verification works**: the server recomputes the signature over `header.payload` with the key and compares it, then checks **`exp`, `iss` and `aud`**. Change one character of the payload, like `"sub":"clerk"` to `"sub":"admin"`, and the signature no longer matches, so the token is rejected.
+
+- **Classic pitfalls**: accepting **`alg: none`** (unsigned tokens), or letting the token's header choose the algorithm, which allows **algorithm confusion** attacks where an RS256 public key is used as an HS256 secret. Libraries like Nimbus guard against this when you configure the **expected algorithm** and key on the server.
+
+**Follow-ups:**
+
+### Q: Is it safe to store user data in a JWT?
+- Only **non-sensitive** data, because anyone who gets the token can read the payload with a simple Base64 decode. IDs, usernames, roles and permissions are fine. Passwords, card numbers or medical data are not.
+
+- Keep tokens **small** too: they're sent with **every request**, and big tokens slow requests and can exceed header size limits.
+
+---
+
+### Q: What's the difference between JWS and JWE?
+- **JWS** (signed) protects **integrity**: the content is readable but tamper-proof. It has **3 parts**.
+
+- **JWE** (encrypted) protects **confidentiality**: the content can't be read without the key. It has **5 parts** (header, encrypted key, IV, ciphertext and auth tag). You can also **nest** them, signing first and then encrypting, when you need both.
+
+---
+
+### Q: Why use RS256 instead of HS256?
+- With **HS256**, every service that verifies tokens holds the **same secret** as the issuer, so if any one service leaks it, attackers can **mint valid tokens**.
+
+- With **RS256**, only the auth server holds the **private key**. Resource servers get the **public key**, often fetched from a **JWKS endpoint**, so they can verify tokens but never create them.
