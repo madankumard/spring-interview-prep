@@ -71,7 +71,7 @@ You don't need to do them separately — answering the questions in order covers
 ### Phase 5 — Security (3–4 days) → Security section
 - [x] SecurityFilterChain bean (no WebSecurityConfigurerAdapter)
 - [x] Users in DB via UserDetailsService + BCrypt
-- [ ] Stateless JWT using OAuth2 Resource Server (issue tokens from an auth endpoint or Keycloak)
+- [x] Stateless JWT using OAuth2 Resource Server (issue tokens from an auth endpoint or Keycloak)
 - [x] Roles vs authorities; @PreAuthorize on service methods
 - [x] Custom AuthenticationEntryPoint (401) and AccessDeniedHandler (403)
 - [ ] CORS config for a frontend origin; explain why CSRF is disabled for stateless API
@@ -274,7 +274,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] ⭐ **9.** Session vs token auth; SessionCreationPolicy.STATELESS
 - [x] ⭐ **10.** JWT structure (header, payload, signature); signed vs encrypted
 - [x] ⭐ **11.** Implementing JWT — custom filter vs OAuth2 Resource Server
-- [ ] **12.** Access vs refresh tokens, expiry, revocation; logout in stateless vs stateful apps
+- [x] **12.** Access vs refresh tokens, expiry, revocation; logout in stateless vs stateful apps
 
 **OAuth2 / OIDC**
 - [ ] **13.** OAuth2 roles; OAuth2 vs OIDC vs JWT

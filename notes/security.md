@@ -682,3 +682,60 @@ converter.setJwtGrantedAuthoritiesConverter(authorities);
 - You set `spring.security.oauth2.resourceserver.jwt.issuer-uri`. At startup Spring reads the issuer's **OpenID discovery document** (`/.well-known/openid-configuration`), finds the **`jwks_uri`**, and downloads the public keys.
 
 - It matches each token's **`kid`** header against those keys and refreshes them when an unknown `kid` appears. That's how the identity provider can **rotate keys** without breaking your service.
+
+## Security 12 — Access vs refresh tokens, expiry, revocation; logout in stateless vs stateful apps
+
+**Answer:**
+- An **access token** is the short-lived token (typically **5–15 minutes**) sent with every API call. It's checked **without** a database lookup, so it **can't easily be revoked** and just expires. A **refresh token** is a **long-lived** credential (days or weeks) that's used **only** at the token endpoint to get a new access token when the old one expires, so the user doesn't have to log in again.
+
+- The split gives a good trade-off: a stolen access token is useful only for minutes, and the refresh token is checked against the **server's database** on every use. So the server can **revoke** it, refuse it for a disabled user, and pick up **role changes** when the next access token is issued.
+
+- **Logout differs by style.** In a **stateful** (session) app, logout **invalidates the session** on the server, and it takes effect immediately. In a **stateless** (token) app, the server **revokes the refresh tokens**, and the client throws away its access token. The access token itself stays valid until `exp` unless you keep a **denylist** of revoked token IDs (`jti`).
+
+**Key points:**
+- **Refresh tokens are usually opaque, random strings**, not JWTs: for example 32 random bytes from `SecureRandom`. The server stores only a **SHA-256 hash** of each one, so a leaked database table can't be used to log in. A fast hash is fine here, unlike for passwords, because the token is long and random, so it can't be guessed.
+```java
+byte[] bytes = new byte[32];
+secureRandom.nextBytes(bytes);
+String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+String tokenHash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(UTF_8)));
+```
+
+- **Rotation**: every time a refresh token is used, the server **revokes it and issues a new one**, so each refresh token works only **once**. If an already-used token shows up again, it was probably **stolen**, so the server revokes **all** of that user's refresh tokens. This is **reuse detection**, and it forces the real user to log in again.
+```java
+if (current.isRevoked()) {
+    repository.revokeAllActive(current.getUsername(), now);   // must COMMIT despite the exception below
+    throw new InvalidRefreshTokenException("Refresh token was already used");
+}
+current.revoke(now);
+String next = issue(current.getUsername());
+```
+
+- **Transaction gotcha**: reuse detection revokes tokens **and then throws**. A `RuntimeException` normally **rolls back** the transaction, which would undo the revocation, so the method needs **`@Transactional(noRollbackFor = InvalidRefreshTokenException.class)`**.
+
+- **Reload the user on refresh**: issue the new access token from the **current** `UserDetails` (load it again), not from claims copied out of the old token. That way a **disabled or locked** user can't refresh, and **role changes** show up within one access-token lifetime.
+
+- **Revoking access tokens early**, when you really need it: keep a **denylist of `jti` values** (in Redis, with a TTL equal to the token's remaining lifetime) and check it in a custom validator. Or use **opaque access tokens with introspection**, where the resource server asks the auth server on every request. Both bring back the server-side state that JWTs avoid, so most systems rely on **short expiry** instead.
+
+- **Where clients store tokens**: browser apps should keep the refresh token in an **`HttpOnly`, `Secure`, `SameSite` cookie** (or use a backend-for-frontend), not in `localStorage`, where any XSS can read it. Mobile apps use the platform's **secure storage** (Keychain/Keystore).
+
+**Follow-ups:**
+
+### Q: Why not just make the access token long-lived?
+- Because an access token **can't be revoked** without server-side state. If a 30-day JWT is stolen, the attacker has 30 days of access, and changing roles or disabling the user has no effect until it expires.
+
+- Short access tokens limit that damage to minutes, and the refresh step is the point where the server **re-checks** the user and can say no.
+
+---
+
+### Q: Why should refresh tokens be rotated?
+- Without rotation, a stolen refresh token works for its whole lifetime, possibly weeks, **side by side** with the real user, and nobody notices.
+
+- With rotation, the thief and the real user end up holding the **same old token**. Whoever uses it second triggers **reuse detection**, all tokens are revoked, and the theft is contained.
+
+---
+
+### Q: How does logout work with JWT?
+- The client deletes its tokens, and the server **revokes the refresh token(s)**, so no new access tokens can be minted. The current access token keeps working until it expires, which is acceptable when it lives only a few minutes.
+
+- If you need instant logout, for example after a security incident or a "log out everywhere" button, add a **`jti` denylist** or switch to **opaque tokens with introspection**, accepting the extra lookup per request.

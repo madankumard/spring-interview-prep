@@ -16,10 +16,12 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+
 @Service
 public class JwtTokenService {
 
     private static final Logger log = LoggerFactory.getLogger(JwtTokenService.class);
+
     static final String AUTHORITIES_CLAIM = "authorities";
     private static final String FACTOR_AUTHORITY_PREFIX = "FACTOR_";
 
@@ -33,7 +35,7 @@ public class JwtTokenService {
         this.clock = clock;
     }
 
-    public TokenResponse issueAccessToken(Authentication authentication) {
+    public String issueAccessToken(Authentication authentication) {
         Instant now = Instant.now(clock);
         Instant expiresAt = now.plus(properties.accessTokenTtl());
 
@@ -58,6 +60,6 @@ public class JwtTokenService {
 
         String token = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
         log.info("Issued access token for '{}' (jti={}, expires {})", authentication.getName(), claims.getId(), expiresAt);
-        return new TokenResponse(token, "Bearer", properties.accessTokenTtl().toSeconds());
+        return token;
     }
 }

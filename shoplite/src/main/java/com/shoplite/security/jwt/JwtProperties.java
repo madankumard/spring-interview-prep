@@ -10,6 +10,7 @@ public record JwtProperties(
         String issuer,
         String audience,
         Duration accessTokenTtl,
+        Duration refreshTokenTtl,
         String keyId,
         Resource privateKey,
         Resource publicKey) {

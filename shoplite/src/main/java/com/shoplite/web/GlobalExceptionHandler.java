@@ -5,6 +5,7 @@ import com.shoplite.pricing.ExchangeRateUnavailableException;
 import com.shoplite.pricing.UnsupportedCurrencyException;
 import com.shoplite.product.OutOfStockException;
 import com.shoplite.product.ProductNotFoundException;
+import com.shoplite.security.jwt.InvalidRefreshTokenException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,6 +88,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public void rethrowSecurityException(RuntimeException ex) {
         // let ExceptionTranslationFilter decide between 401 (anonymous) and 403 (logged in)
         throw ex;
+    }
+
+    @ExceptionHandler(InvalidRefreshTokenException.class)
+    public ProblemDetail handleInvalidRefreshToken(InvalidRefreshTokenException ex) {
+        log.debug("Refresh rejected: {}", ex.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+                "The refresh token is invalid, expired or already used. Please log in again.");
+        problem.setType(URI.create("https://api.shoplite.com/problems/invalid-refresh-token"));
+        problem.setTitle("Invalid refresh token");
+        return problem;
     }
 
     @ExceptionHandler(Exception.class)

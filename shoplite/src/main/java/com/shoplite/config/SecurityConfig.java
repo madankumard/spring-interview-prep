@@ -61,6 +61,8 @@ public class SecurityConfig {
                                                RestAccessDeniedHandler accessDeniedHandler) throws Exception {
         http.securityMatcher("/api/**")
                 .authorizeHttpRequests(auth -> auth
+                        // refresh: the refresh token in the body is the credential
+                        .requestMatchers(HttpMethod.POST, "/api/auth/refresh").permitAll()
                         // catalog: public reads
                         .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
                         // reviews: narrower than the product-write rule below, so it must come first
