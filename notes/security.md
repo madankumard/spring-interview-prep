@@ -576,6 +576,17 @@ server:
 
 - **Symmetric vs asymmetric signing**: **HS256** uses **one shared secret** to both sign and verify, so every service that verifies tokens could also **create** them. **RS256/ES256** sign with a **private key** that only the issuer has, and verify with a **public key** that you can share freely, which is why they're the standard choice for many services.
 
+- **How the key pair is linked**: both keys are **generated together** from the same two huge secret **prime numbers**. Their product is shared by both keys, and the private part can only be calculated if you know the primes. Multiplying primes is easy, but working **backwards** from the product to the primes is practically impossible, so publishing the public key gives nothing away.
+
+- **Signing and verifying in simple terms**: the issuer makes a **fingerprint** (SHA-256 hash) of `header.payload` and **locks** it with the **private key**, and that locked value is the signature. The verifier **opens** the signature with the **public key** to get the original fingerprint, computes a fresh fingerprint of the token it received, and **compares** them. If they match, the token is genuine and unchanged. The private key is used **only to sign**, and the public key **only to verify**.
+
+- **Generating an RSA key pair** (run in **Git Bash**, which ships with `openssl`): the first command creates a 2048-bit **private key** in PKCS#8 format (`BEGIN PRIVATE KEY`). The second **derives the public key** from it (`BEGIN PUBLIC KEY`), which works because the private key file contains everything needed to produce its partner. Keep the private key out of Git, for example in a git-ignored `secrets/` folder or a vault.
+```bash
+mkdir -p secrets/jwt
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out secrets/jwt/private.pem
+openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
+```
+
 - **Issuing a token in Spring**: `JwtEncoder` (backed by **Nimbus JOSE + JWT**) takes a `JwsHeader` and a `JwtClaimsSet` and returns the signed compact string. The **`kid`** (key ID) in the header tells verifiers **which key** to use, which makes **key rotation** possible.
 ```java
 JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -611,3 +622,63 @@ String token = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getT
 - With **HS256**, every service that verifies tokens holds the **same secret** as the issuer, so if any one service leaks it, attackers can **mint valid tokens**.
 
 - With **RS256**, only the auth server holds the **private key**. Resource servers get the **public key**, often fetched from a **JWKS endpoint**, so they can verify tokens but never create them.
+
+## Security 11 — Implementing JWT — custom filter vs OAuth2 Resource Server
+
+**Answer:**
+- There are two ways to accept JWTs in Spring. The old, hand-made way is a **custom `OncePerRequestFilter`**: it reads the `Authorization: Bearer` header, parses and verifies the token with a library like jjwt, and puts an `Authentication` into the `SecurityContextHolder` itself. The modern way is Spring Security's built-in **OAuth2 Resource Server** support, `http.oauth2ResourceServer(oauth2 -> oauth2.jwt(...))`, which does all of that for you.
+
+- The resource server adds a **`BearerTokenAuthenticationFilter`**. It passes the token to a **`JwtDecoder`** (Nimbus), which checks the **signature, `exp`/`nbf`, `iss` and `aud`**. A **`JwtAuthenticationConverter`** then maps claims to authorities, and the result is a **`JwtAuthenticationToken`** in the security context.
+
+- The built-in way is preferred because it's **tested, standards-based** (RFC 6750 errors, a `WWW-Authenticate: Bearer` header), supports **JWKS key rotation** and issuer discovery, and works the same with Keycloak, Auth0 or your own issuer. A custom filter means re-implementing security-critical code and usually missing edge cases like algorithm checks, clock skew and error responses.
+
+**Key points:**
+- **Configuring the chain**: one line turns on Bearer authentication for the chain. The API becomes **stateless** for real: no session, no password check per request, and **no database lookup**, because everything comes from the signed claims.
+```java
+http.oauth2ResourceServer(oauth2 -> oauth2
+        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
+        .authenticationEntryPoint(authenticationEntryPoint));
+```
+
+- **The `JwtDecoder` decides what's trusted**: with your own key pair, build it from the **public key** and pin the **algorithm**. With an external identity provider you just set **`issuer-uri`** or **`jwk-set-uri`**, and Spring fetches the public keys from the provider's JWKS endpoint.
+```java
+NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(publicKey)
+        .signatureAlgorithm(SignatureAlgorithm.RS256).build();
+decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+        JwtValidators.createDefaultWithIssuer(issuer),
+        new JwtClaimValidator<List<String>>(JwtClaimNames.AUD, aud -> aud != null && aud.contains(audience))));
+```
+
+- **Mapping claims to authorities**: by default Spring reads the **`scope`/`scp`** claim and adds a **`SCOPE_`** prefix, so `scope: "orders.read"` becomes `SCOPE_orders.read`. If your token has a different claim, like ShopLite's `authorities`, configure a `JwtGrantedAuthoritiesConverter` with your **claim name** and **prefix**, or `hasRole`/`hasAuthority` won't match.
+```java
+JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
+authorities.setAuthoritiesClaimName("authorities");
+authorities.setAuthorityPrefix("");
+JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+converter.setJwtGrantedAuthoritiesConverter(authorities);
+```
+
+- **Error responses follow RFC 6750**: a missing token gives **401** with `WWW-Authenticate: Bearer`. An invalid or expired token gives **401** with `Bearer error="invalid_token", error_description="Jwt expired at ..."`, and a valid token without permission gives **403**. As with `httpBasic`, a custom entry point must be passed to **`oauth2ResourceServer(...)`** too, because the bearer filter calls it directly when a token is bad.
+
+- **Issuing vs validating are separate jobs**: the **resource server** only **validates** tokens. Issuing them belongs to an **authorization server**, like Keycloak, Auth0, Okta or Spring Authorization Server. A small app can issue its own tokens with `JwtEncoder` from a login endpoint, but then **you** own key storage, rotation and revocation.
+
+**Follow-ups:**
+
+### Q: When would you still write a custom JWT filter?
+- Almost never today. Maybe for a legacy token format that isn't a standard JWT, or an unusual header or cookie location. Even then, Spring lets you plug in a custom **`BearerTokenResolver`** or **`AuthenticationProvider`** instead of replacing the whole flow.
+
+- If you do write one, extend `OncePerRequestFilter`, put it **before `AuthorizationFilter`**, never trust the token's `alg` header, and always check `exp`, `iss` and `aud`.
+
+---
+
+### Q: Does the resource server hit the database on every request?
+- No. The `JwtDecoder` checks the signature with the **public key in memory** and builds the authorities from the claims, so no `UserDetailsService` is involved. That's the main performance win over Basic auth.
+
+- The flip side is that a token **stays valid until it expires**, even if the user is disabled or loses a role. That's why access tokens are kept **short-lived**.
+
+---
+
+### Q: How does the resource server get the public key from Keycloak?
+- You set `spring.security.oauth2.resourceserver.jwt.issuer-uri`. At startup Spring reads the issuer's **OpenID discovery document** (`/.well-known/openid-configuration`), finds the **`jwks_uri`**, and downloads the public keys.
+
+- It matches each token's **`kid`** header against those keys and refreshes them when an unknown `kid` appears. That's how the identity provider can **rotate keys** without breaking your service.

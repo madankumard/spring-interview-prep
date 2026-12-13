@@ -2,8 +2,6 @@ package com.shoplite.config;
 
 import com.shoplite.security.RestAccessDeniedHandler;
 import com.shoplite.security.RestAuthenticationEntryPoint;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,11 +12,12 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.web.SecurityFilterChain;
 
 import java.util.Map;
 
@@ -28,7 +27,6 @@ public class SecurityConfig {
 
     private static final String DEFAULT_ENCODING_ID = "bcrypt";
     private static final int BCRYPT_STRENGTH = 12;
-    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
     @Bean
     @Order(1)
@@ -45,7 +43,20 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
+    SecurityFilterChain tokenSecurityFilterChain(HttpSecurity http) throws Exception {
+        http.securityMatcher("/api/auth/token")
+                .authorizeHttpRequests(auth -> auth
+                        .anyRequest().authenticated())
+                .httpBasic(Customizer.withDefaults())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .csrf(AbstractHttpConfigurer::disable);
+        return http.build();
+    }
+
+    @Bean
+    @Order(3)
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http,
+                                               JwtAuthenticationConverter jwtAuthenticationConverter,
                                                RestAuthenticationEntryPoint authenticationEntryPoint,
                                                RestAccessDeniedHandler accessDeniedHandler) throws Exception {
         http.securityMatcher("/api/**")
@@ -64,7 +75,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/orders/**").hasAnyRole("USER", "ADMIN")
                         // everything else (incl. /api/payments/**): logged in; PaymentAttemptService enforces payment:read
                         .anyRequest().authenticated())
-                .httpBasic(basic -> basic.authenticationEntryPoint(authenticationEntryPoint))
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
+                        .authenticationEntryPoint(authenticationEntryPoint))
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
@@ -74,9 +87,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    @Order(3)
+    @Order(4)
     SecurityFilterChain adminSecurityFilterChain(HttpSecurity http) throws Exception {
-        http.securityMatcher("/admin/**","/login","/logout")
+        http.securityMatcher("/admin/**", "/login", "/logout")
                 .authorizeHttpRequests(auth -> auth
                         .anyRequest().hasRole("ADMIN"))
                 .formLogin(form -> form
@@ -87,14 +100,15 @@ public class SecurityConfig {
                         .permitAll())
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
+        // CSRF stays ON: the browser sends the session cookie automatically
         return http.build();
     }
 
     @Bean
-    @Order(4)
+    @Order(5)
     SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(auth -> auth
-                .requestMatchers("/error","/hello","/favicon.ico").permitAll()
+                .requestMatchers("/error", "/hello", "/favicon.ico").permitAll()
                 .anyRequest().denyAll());
         return http.build();
     }
