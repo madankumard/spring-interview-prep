@@ -1,0 +1,49 @@
+server:
+  port: 8082
+  servlet:
+    session:
+      cookie:
+        # auth-server also runs on "localhost"; cookies ignore the port, so a second
+        # JSESSIONID would overwrite this app's session and break the login redirect
+        name: ORDER_SESSION
+
+spring:
+  application:
+    name: order-service
+  security:
+    oauth2:
+      client:
+        registration:
+          # user login: Authorization Code + PKCE
+          shoplite:
+            provider: shoplite-auth
+            client-id: order-web
+            client-secret: order-web-secret
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope:
+              - openid
+              - profile
+              - inventory:read
+          # service-to-service: Client Credentials
+          inventory:
+            provider: shoplite-auth
+            client-id: order-service
+            client-secret: order-service-secret
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: client_credentials
+            scope:
+              - inventory:read
+        provider:
+          shoplite-auth:
+            # read at startup: auth-server must already be running
+            issuer-uri: http://localhost:9000
+
+inventory:
+  base-url: http://localhost:8083
+
+logging:
+  level:
+    # logs the redirect to /oauth2/authorize, including code_challenge
+    org.springframework.security.web.DefaultRedirectStrategy: DEBUG

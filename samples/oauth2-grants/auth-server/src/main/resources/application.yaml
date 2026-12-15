@@ -1,0 +1,50 @@
+server:
+  port: 9000
+
+spring:
+  application:
+    name: auth-server
+  security:
+    # the resource owner: the one human user who can log in on this server's login page
+    user:
+      name: clerk
+      password: clerk-pass
+    oauth2:
+      authorizationserver:
+        issuer: http://localhost:9000
+        client:
+          # client 1: a web app acting for a logged-in user -> Authorization Code + PKCE
+          order-web:
+            registration:
+              client-id: order-web
+              # sample only: real servers store a hashed secret, e.g. "{bcrypt}$2a$..."
+              client-secret: "{noop}order-web-secret"
+              client-authentication-methods:
+                - client_secret_basic
+              authorization-grant-types:
+                - authorization_code
+                - refresh_token
+              redirect-uris:
+                - http://localhost:8082/login/oauth2/code/shoplite
+              scopes:
+                - openid
+                - profile
+                - inventory:read
+            require-proof-key: true
+            require-authorization-consent: true
+          # client 2: a backend service acting as itself, no user -> Client Credentials
+          order-service:
+            registration:
+              client-id: order-service
+              client-secret: "{noop}order-service-secret"
+              client-authentication-methods:
+                - client_secret_basic
+              authorization-grant-types:
+                - client_credentials
+              scopes:
+                - inventory:read
+
+logging:
+  level:
+    # one line per incoming request, e.g. "Securing POST /oauth2/token"
+    org.springframework.security.web.FilterChainProxy: DEBUG

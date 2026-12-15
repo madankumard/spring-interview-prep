@@ -1,0 +1,12 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: inventory-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # keys are fetched from the issuer's JWKS endpoint on the first request
+          issuer-uri: http://localhost:9000

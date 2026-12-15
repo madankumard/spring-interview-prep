@@ -739,3 +739,133 @@ String next = issue(current.getUsername());
 - The client deletes its tokens, and the server **revokes the refresh token(s)**, so no new access tokens can be minted. The current access token keeps working until it expires, which is acceptable when it lives only a few minutes.
 
 - If you need instant logout, for example after a security incident or a "log out everywhere" button, add a **`jti` denylist** or switch to **opaque tokens with introspection**, accepting the extra lookup per request.
+
+## Security 13 — OAuth2 roles; OAuth2 vs OIDC vs JWT
+
+**Answer:**
+- **OAuth2** is an **authorization (delegation) framework**: it lets an app access an API **on behalf of a user** without ever seeing the user's password. It defines **four roles**: the **resource owner** (the user), the **client** (the app that wants access), the **authorization server** (logs the user in and issues tokens), and the **resource server** (the API that accepts the tokens).
+
+- **OIDC (OpenID Connect)** is a thin **identity layer on top of OAuth2**. Plain OAuth2 only says "this token may call this API". OIDC adds **authentication**: an **ID token** that says **who the user is**, the `openid` scope, a **UserInfo** endpoint and a **discovery document**.
+
+- **JWT** is just a **token format**: a signed JSON payload. It's not a protocol. OAuth2 access tokens **may** be JWTs or opaque strings, while OIDC ID tokens are **always** JWTs. So the comparison is: OAuth2 = **authorization protocol**, OIDC = **login protocol** built on it, JWT = **format** they often use.
+
+**Key points:**
+- **The four roles with a real example**: you (**resource owner**) let a print-shop app (**client**) read your Google Photos. Google's login page (**authorization server**) asks for your consent and gives the app an access token. The Photos API (**resource server**) checks that token and returns the photos. The print shop never sees your Google password.
+
+- **Where each role shows up in a JWT access token**: `iss` is the **authorization server** that issued it, `sub` is the **resource owner**, `aud` is the **resource server** it's meant for, and `azp` / `client_id` is the **client** that requested it. `scope` lists **what the client may do** on the user's behalf.
+```json
+{ "iss": "https://auth.shoplite.com", "sub": "clerk", "aud": "shoplite-api",
+  "azp": "shoplite-web", "scope": "orders:read orders:write", "exp": 1765630000 }
+```
+
+- **In Spring, each role has its own module**: a **resource server** uses `oauth2ResourceServer(jwt(...))` (ShopLite's API), a **client** app uses `oauth2Login()` / `OAuth2AuthorizedClientManager`, and the **authorization server** is **Spring Authorization Server**, Keycloak, Okta, Auth0 or Entra ID. ShopLite's `/api/auth/token` endpoint is a **simplified** stand-in for an authorization server; in production you'd use a real one.
+
+- **Access token vs ID token**: the **access token** is for the **API**: the client sends it as `Bearer` and **must not** read or rely on its contents. The **ID token** is for the **client**: it proves who logged in (`sub`, `name`, `email`, `aud` = the client's ID) and must **never** be sent to an API as an access token.
+
+- **Scopes vs roles/authorities**: **scopes** limit what the **client** may do for the user (consent), while **roles** say what the **user** may do. Spring maps scopes to authorities with the **`SCOPE_`** prefix by default (`hasAuthority("SCOPE_orders:read")`), and the effective access is the overlap of both.
+
+**Follow-ups:**
+
+### Q: Is OAuth2 an authentication protocol?
+- **No.** OAuth2 is about **authorization**: an access token says "this client may call this API". It doesn't define who the user is or that they just logged in, and using plain OAuth2 for login caused real security bugs (tokens issued for one app accepted by another).
+
+- **OIDC** fixes this with the **ID token**, whose `aud` is the client's own ID, plus `nonce` and `auth_time`, so "Log in with Google" is really **OIDC**.
+
+---
+
+### Q: Does OAuth2 require JWT?
+- **No.** The spec leaves the access token format open. Many providers issue **opaque** access tokens that the resource server checks by calling the **introspection endpoint**, and Spring supports that with `oauth2ResourceServer(o -> o.opaqueToken(...))`.
+
+- JWT access tokens are popular because the resource server can check them **locally** with the public key (from the **JWKS** endpoint), without a network call per request.
+
+---
+
+### Q: What is the discovery document?
+- It's the JSON at **`/.well-known/openid-configuration`** on the authorization server. It lists the **issuer**, the **authorization**, **token**, **userinfo** and **`jwks_uri`** endpoints, and the supported scopes and algorithms.
+
+- Spring uses it when you set only **`issuer-uri`**: it finds all endpoints and keys automatically, so a resource server or client needs almost no configuration.
+
+## Security 14 — Grant types: Authorization Code + PKCE, Client Credentials (service-to-service); deprecated flows
+
+**Answer:**
+- A **grant type** is the **way a client gets an access token** from the authorization server. You pick it by asking two questions: **is a user involved**, and **can the client keep a secret**?
+
+- **Authorization Code + PKCE** is the flow for any app with a **user** (server-side web app, SPA, mobile app). The browser is **redirected** to the authorization server, the user logs in **there**, and the client gets back a short-lived **code**. The client then swaps the code for tokens over a direct back-channel call, and **PKCE** proves it's the same client that started the flow.
+
+- **Client Credentials** is for **service-to-service** calls with **no user**: the service logs in as **itself** with its `client_id` and secret and gets a token for its own permissions. The old **Implicit** and **Resource Owner Password** flows are **deprecated** and removed in **OAuth 2.1**.
+
+**Key points:**
+- **Authorization Code flow, step by step**: the client redirects the browser to `/authorize`, the user logs in and **consents**, the authorization server redirects back with `?code=...&state=...`, and the client **POSTs** the code to `/token` to get the access, refresh and (with OIDC) ID tokens. Tokens never appear in the browser URL, and the user's password is only ever typed on the authorization server's page.
+```text
+GET /authorize?response_type=code&client_id=shoplite-web&redirect_uri=https://shop/cb
+    &scope=openid orders:read&state=xyz&code_challenge=E9Mel...&code_challenge_method=S256
+
+POST /token   grant_type=authorization_code&code=SplxlOB...&redirect_uri=https://shop/cb
+              &client_id=shoplite-web&code_verifier=dBjftJeZ4CVP...
+```
+
+- **PKCE (Proof Key for Code Exchange)**: the client makes a random **`code_verifier`**, sends only its SHA-256 hash (**`code_challenge`**) in the redirect, and sends the original verifier when it swaps the code. An attacker who **steals the code** (from a malicious app or a log) can't use it without the verifier. OAuth 2.1 requires PKCE for **all** clients, not just mobile.
+```text
+code_verifier  = random 43–128 chars
+code_challenge = BASE64URL(SHA256(code_verifier))     // method S256
+```
+
+- **Confidential vs public clients**: a **confidential** client runs on a server and can keep a **client secret** (a Spring MVC app). A **public** client (SPA, mobile app) ships its code to the user, so it **can't** keep a secret and relies on PKCE alone. For SPAs, the recommended pattern is a **BFF (backend-for-frontend)**: a small server does the code flow and keeps the tokens, and the browser only gets a session cookie.
+
+- **The `state` parameter** is a random value the client checks when the user is redirected back. It stops **CSRF on the callback**: an attacker can't trick your browser into finishing a login with the attacker's code. OIDC adds a **`nonce`** that is echoed in the ID token to stop replay.
+
+- **Client Credentials in Spring**: register the client under `spring.security.oauth2.client`, and add **`OAuth2ClientHttpRequestInterceptor`** to a `RestClient`. Spring fetches a token, **caches it**, and gets a new one when it expires, adding `Authorization: Bearer ...` to every call automatically.
+```yaml
+spring:
+  security:
+    oauth2:
+      client:
+        registration:
+          inventory-service:
+            provider: keycloak
+            client-id: order-service
+            client-secret: ${ORDER_SERVICE_SECRET}
+            authorization-grant-type: client_credentials
+            scope: inventory:read
+        provider:
+          keycloak:
+            issuer-uri: http://localhost:9090/realms/shoplite
+```
+```java
+@Bean
+RestClient inventoryRestClient(RestClient.Builder builder, OAuth2AuthorizedClientManager clientManager) {
+    OAuth2ClientHttpRequestInterceptor interceptor = new OAuth2ClientHttpRequestInterceptor(clientManager);
+    interceptor.setClientRegistrationIdResolver(request -> "inventory-service");
+    return builder.baseUrl("http://inventory-service").requestInterceptor(interceptor).build();
+}
+```
+
+- **Other grants worth naming**: the **Refresh Token** grant swaps a refresh token for a new access token. The **Device Authorization** grant is for TVs and CLIs: the device shows a code and the user approves it on their phone. **Token Exchange** lets a service swap a user's token for one aimed at a downstream service.
+
+**Follow-ups:**
+
+### Q: Why is the Implicit flow deprecated?
+- Implicit returned the **access token directly in the redirect URL fragment** (`#access_token=...`). It was designed for SPAs when browsers couldn't make cross-origin token calls.
+
+- The token leaks through **browser history, the `Referer` header and malicious scripts**, and there is no refresh token or proof of who receives it. Now that CORS works everywhere, SPAs use **Authorization Code + PKCE** (or a BFF) instead.
+
+---
+
+### Q: What's wrong with the Resource Owner Password Credentials grant?
+- The **client app collects the user's username and password** and sends them to the token endpoint. That defeats the whole point of OAuth2: the app sees the password, and **MFA, SSO and consent** can't work because the authorization server never shows its own login page.
+
+- It's removed in OAuth 2.1. Only the authorization server's own login page should ever see the password.
+
+---
+
+### Q: Client Credentials vs passing the user's token downstream — when do you use which?
+- Use **Client Credentials** when the call is the **service's own job**, for example a nightly job syncing stock, and the downstream service should check the **service's** permissions.
+
+- Use **token relay** (forward the user's access token) or **Token Exchange** when the downstream service must know **which user** the call is for, so it can apply that user's permissions. Token Exchange is safer because each service gets a token with only the audience and scopes it needs.
+
+---
+
+### Q: Why exchange the code on the back channel instead of returning the token directly?
+- The redirect goes through the **browser**, where URLs can leak. The **code** is short-lived (often 30–60 s), **single-use**, and worthless without the client's secret or PKCE verifier.
+
+- The real tokens travel only on the **direct HTTPS call** from the client to `/token`, which the browser and any attacker in it never see.

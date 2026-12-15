@@ -277,7 +277,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **12.** Access vs refresh tokens, expiry, revocation; logout in stateless vs stateful apps
 
 **OAuth2 / OIDC**
-- [ ] **13.** OAuth2 roles; OAuth2 vs OIDC vs JWT
+- [x] **13.** OAuth2 roles; OAuth2 vs OIDC vs JWT
 - [ ] ⭐ **14.** Grant types — Authorization Code + PKCE, Client Credentials (service-to-service); deprecated flows
 - [ ] **15.** oauth2Login vs oauth2ResourceServer vs Spring Authorization Server
 

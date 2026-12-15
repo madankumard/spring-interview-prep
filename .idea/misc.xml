@@ -5,6 +5,7 @@
     <option name="originalFiles">
       <list>
         <option value="$PROJECT_DIR$/shoplite/pom.xml" />
+        <option value="$PROJECT_DIR$/samples/oauth2-grants/pom.xml" />
       </list>
     </option>
   </component>
