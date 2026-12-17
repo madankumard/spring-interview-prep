@@ -278,11 +278,11 @@ You don't need to do them separately — answering the questions in order covers
 
 **OAuth2 / OIDC**
 - [x] **13.** OAuth2 roles; OAuth2 vs OIDC vs JWT
-- [ ] ⭐ **14.** Grant types — Authorization Code + PKCE, Client Credentials (service-to-service); deprecated flows
-- [ ] **15.** oauth2Login vs oauth2ResourceServer vs Spring Authorization Server
+- [x] ⭐ **14.** Grant types — Authorization Code + PKCE, Client Credentials (service-to-service); deprecated flows
+- [x] **15.** oauth2Login vs oauth2ResourceServer vs Spring Authorization Server
 
 **Attacks & protection**
-- [ ] ⭐ **16.** CSRF — when to disable, when not to
+- [x] ⭐ **16.** CSRF — when to disable, when not to
 - [ ] **17.** CORS in Spring Security
 - [ ] **18.** REST API security best practices (incl. brute-force protection, rate limiting)
 

@@ -428,3 +428,55 @@ Tip: keep **Chrome DevTools closed** during login. With DevTools open, Chrome qu
 | **order-service** `:8082` | auth-server (`/oauth2/token`, `/oauth2/jwks`, discovery); inventory-service (with clerk's token for `/my-reservations`, with its own token for `/{sku}`) | Browser |
 | **inventory-service** `:8083` | auth-server (discovery and `/oauth2/jwks` only, never `/oauth2/token`) | order-service |
 | **auth-server** `:9000` | **nobody** | Browser, order-service, inventory-service |
+
+════════════════════════════════════════════════════════════════════════
+
+## How order-service attaches clerk's token (steps 1.12–1.14 up close)
+
+- `InventoryClient.myReservations()` never touches a token, yet the request to inventory-service carries `Authorization: Bearer <clerk's token>`. This section shows how.
+
+════════════════════════════════════════════════════════════════════════
+
+**Where order-service keeps things**
+
+| What | Where | Key |
+|---|---|---|
+| "This is clerk" (`SecurityContext` with an `OidcUser`) | `HttpSession` | the `ORDER_SESSION` cookie ID |
+| clerk's access token and refresh token (`OAuth2AuthorizedClient`) | `InMemoryOAuth2AuthorizedClientService`, a map Boot creates automatically | (`shoplite`, `clerk`) |
+
+- At login (step 1.10), `OAuth2LoginAuthenticationFilter` saves both: clerk into the **session**, and the tokens into the **map**.
+- The browser only holds the **random session ID** in the `ORDER_SESSION` cookie. It never sees clerk's tokens.
+
+════════════════════════════════════════════════════════════════════════
+
+**What happens on `GET http://localhost:8082/api/orders/my-reservations`**
+
+| # | Who | What happens |
+|---|---|---|
+| 1 | Spring Security | The browser sends `Cookie: ORDER_SESSION=8F3A...`. Spring Security loads the session and puts clerk's `Authentication` into the **`SecurityContextHolder`**, a per-request holder that any code on this thread can read |
+| 2 | `OrderController` → `InventoryClient` | `myReservations()` uses **`userInventoryRestClient`**. No token code here |
+| 3 | `OAuth2ClientHttpRequestInterceptor` | Runs **before** the HTTP call leaves. It knows the **registration** is `"shoplite"` (set by `setClientRegistrationIdResolver(request -> "shoplite")`) and reads the **user** `clerk` from the `SecurityContextHolder` |
+| 4 | `OAuth2AuthorizedClientManager` | The interceptor asks the manager to authorize (`shoplite`, `clerk`). The manager looks in the map under that key and finds the access token saved at login. **If it has expired** (after 5 minutes), the `.refreshToken()` provider calls 🔒 `POST http://localhost:9000/oauth2/token` with `grant_type=refresh_token`, gets a new token and saves it back, with no new login |
+| 5 | Interceptor | Adds `Authorization: Bearer eyJ...` to the request to `http://localhost:8083/api/inventory/my-reservations` |
+| 6 | inventory-service | `BearerTokenAuthenticationFilter` verifies the signature with auth-server's JWKS, reads `sub = clerk` and `azp = order-web`, and returns clerk's reservations. Its console logs `Reservations for 'clerk' requested by client 'order-web'` |
+
+════════════════════════════════════════════════════════════════════════
+
+**Analogy**
+
+- The **session** is your **visitor badge**: it says who you are.
+- The **token map** is a **key cabinet** at reception.
+- The **interceptor** is the receptionist. When you need the inventory room, they check your badge (clerk), take **clerk's key** from the cabinet (`shoplite` + `clerk`), and open the door for you. Your code never handles the key.
+
+════════════════════════════════════════════════════════════════════════
+
+**Flow 1 vs flow 2 in the interceptor**
+
+| | `userInventoryRestClient` (flow 1) | `serviceInventoryRestClient` (flow 2) |
+|---|---|---|
+| Registration | `shoplite` (Authorization Code) | `inventory` (Client Credentials) |
+| Whose token | **clerk's**, saved at login | **order-service's own**, fetched on demand |
+| Depends on logged-in user? | Yes, the key is (`shoplite`, `clerk`) | No |
+| Token `sub` seen by inventory-service | `clerk` | `order-service` |
+
+- **Production note:** the in-memory map is lost on restart and isn't shared between instances. Real apps use **`JdbcOAuth2AuthorizedClientService`** so the tokens live in a database table.

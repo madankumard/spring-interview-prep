@@ -869,3 +869,127 @@ RestClient inventoryRestClient(RestClient.Builder builder, OAuth2AuthorizedClien
 - The redirect goes through the **browser**, where URLs can leak. The **code** is short-lived (often 30–60 s), **single-use**, and worthless without the client's secret or PKCE verifier.
 
 - The real tokens travel only on the **direct HTTPS call** from the client to `/token`, which the browser and any attacker in it never see.
+
+## Security 15 — oauth2Login vs oauth2ResourceServer vs Spring Authorization Server
+
+**Answer:**
+- They are the **three OAuth2 roles** Spring Security can play, and each is switched on differently. **`oauth2Login()`** makes the app a **client** that logs users in through an external provider. **`oauth2ResourceServer()`** makes the app an **API** that accepts bearer tokens. **Spring Authorization Server** makes the app the **issuer** of tokens.
+
+- `oauth2Login` is for apps with a **browser and a session**: it redirects to the provider, swaps the code for tokens, and keeps the logged-in user in the **HTTP session**. `oauth2ResourceServer` is **stateless**: every request carries `Authorization: Bearer <token>`, and it only **validates** the token, never logs anyone in.
+
+- Spring Authorization Server is a **separate project** (now part of Spring Security 7) that implements the `/oauth2/authorize`, `/oauth2/token` and JWKS endpoints. You use it when you want to run **your own Keycloak-like server** instead of Keycloak, Okta or Auth0.
+
+**Key points:**
+- **Each role has its own starter.** In Boot 4 they are `spring-boot-starter-security-oauth2-client`, `spring-boot-starter-security-oauth2-resource-server` and `spring-boot-starter-security-oauth2-authorization-server`. Adding a starter plus a few properties is usually enough, because Boot auto-configures the filter chain.
+
+- **`oauth2Login()` = client with a user login.** It adds the filter that redirects to `/oauth2/authorize` and the filter that handles the callback at `/login/oauth2/code/{registrationId}`. The result is an **`OidcUser`** in the session and an **`OAuth2AuthorizedClient`** holding the access token.
+```java
+http.authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+    .oauth2Login(Customizer.withDefaults());
+```
+
+- **`oauth2ResourceServer()` = API that checks tokens.** It adds the **`BearerTokenAuthenticationFilter`**, which reads the bearer token, verifies its **signature, issuer and expiry** with the public keys from the JWKS endpoint, and turns the `scope` claim into `SCOPE_` authorities. No session, no login page, and a missing token gives **401**, not a redirect.
+```java
+http.oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
+    .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
+```
+
+- **The OAuth2 client without login.** An app can be a client **without** `oauth2Login`, for example a backend calling another API with **Client Credentials**. It only needs the client starter, a registration and `OAuth2ClientHttpRequestInterceptor` on its `RestClient`, so the token is fetched and attached automatically.
+
+- **Spring Authorization Server.** It issues **access tokens, refresh tokens and ID tokens**, shows the login and consent pages, and publishes the discovery document and JWKS. In Boot 4 you can register clients purely in YAML under `spring.security.oauth2.authorizationserver.client.*`. In production, clients live in a database (`JdbcRegisteredClientRepository`) and the **signing key** is loaded from a keystore instead of being generated at startup.
+
+- **One app can combine roles.** A **BFF** uses `oauth2Login` for the browser and then calls APIs with the user's token. An authorization server often also has `oauth2ResourceServer` to protect its own `/userinfo` endpoint. When roles mix, use **separate `SecurityFilterChain` beans** with `securityMatcher` and `@Order`.
+
+**Follow-ups:**
+
+### Q: ShopLite issues its own JWTs from `/api/auth/token` — is that an authorization server?
+- Not in the OAuth2 sense. ShopLite's endpoint is a simple **login endpoint that signs a JWT**, and its API is a **resource server** that validates that JWT with `oauth2ResourceServer().jwt()`.
+
+- It has no `/authorize` redirect, no consent, no client registrations and no discovery document. That's fine for **one app with its own users**, but once several apps or third parties need tokens, you move to a real authorization server such as **Spring Authorization Server or Keycloak**.
+
+---
+
+### Q: Why does `oauth2Login` keep a session while a resource server is stateless?
+- `oauth2Login` serves a **browser**, which can't attach a bearer token to every page request. So after login the user is remembered by a **session cookie**, and the tokens stay **on the server**, never in the browser.
+
+- A resource server is called by **other programs** that send the token on every request. Every request is authenticated on its own, so there is nothing to remember and no session is needed, which also makes it easy to **scale out**.
+
+---
+
+### Q: When would you build your own authorization server instead of using Keycloak or Okta?
+- Use **Keycloak, Okta or Auth0** by default: they come with user management, MFA, social login and an admin UI, and they are battle-tested. Running your own token server means owning its **security, key rotation and uptime**.
+
+- Choose **Spring Authorization Server** when you need **deep customization** in Java, such as custom grant types, custom claims from your own database, or tight integration with an existing user store. It's a framework, not a product, so you build the screens and admin yourself.
+
+## Security 16 — CSRF — when to disable, when not to
+
+**Answer:**
+- **CSRF (Cross-Site Request Forgery)** is an attack where a malicious site makes the victim's browser send a request to your app, and the browser **automatically attaches the victim's cookies**. The app sees a valid session and performs the action, for example changing an email or placing an order, even though the user never meant to.
+
+- Spring Security defends against it with a **CSRF token**: a random secret tied to the session that must be sent with every **state-changing request** (`POST`, `PUT`, `PATCH`, `DELETE`). The evil site can make the browser send cookies, but it **can't read** the token, so its forged request is rejected with **403**.
+
+- **Keep CSRF on** whenever the browser authenticates **automatically**, meaning session cookies, Basic auth remembered by the browser, or a JWT stored in a cookie. **Disable it** only for **stateless APIs** where the client sends the token explicitly in the `Authorization: Bearer` header, because a forged request from another site can't add that header.
+
+**Key points:**
+- **Why cookies are the problem.** The browser attaches cookies to every request **to that domain**, no matter which page started it. A hidden form on `evil.com` that posts to `shoplite.com/admin/...` arrives with the admin's session cookie.
+```html
+<!-- on evil.com: submits itself as soon as the admin opens the page -->
+<form action="https://shoplite.com/admin/session/timeout" method="post">
+  <input type="hidden" name="minutes" value="600">
+</form>
+<script>document.forms[0].submit()</script>
+```
+
+- **CSRF is on by default** in Spring Security. `CsrfFilter` checks every request except `GET`, `HEAD`, `TRACE` and `OPTIONS`, which is why **GET endpoints must never change state**. The token is stored in the **session** by default (`HttpSessionCsrfTokenRepository`) and is expected in the `X-CSRF-TOKEN` header or the `_csrf` form field.
+
+- **Disable it per chain, not globally.** A stateless JWT chain can turn it off, while a session-based admin chain in the same app keeps it on.
+```java
+// /api/** : JWT in the Authorization header -> nothing for an attacker to ride on
+http.securityMatcher("/api/**")
+    .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+    .csrf(AbstractHttpConfigurer::disable);
+
+// /admin/** : session cookie -> CSRF stays on (default)
+http.securityMatcher("/admin/**", "/login", "/logout").formLogin(Customizer.withDefaults());
+```
+
+- **How the client gets the token.** Server-rendered forms (Thymeleaf, the default login page) get a hidden `_csrf` field automatically. A JavaScript client either asks an endpoint that returns the `CsrfToken`, or reads it from a cookie.
+```java
+@GetMapping("/admin/csrf")
+CsrfToken csrf(CsrfToken token) { return token; }   // { headerName, parameterName, token }
+```
+
+- **SPAs with session cookies use `csrf.spa()`** (Spring Security 6.4+). It stores the token in an `XSRF-TOKEN` cookie that JavaScript **can read**, and the SPA copies it into the `X-XSRF-TOKEN` header. An evil site can't read your cookies, so it can't copy the value.
+```java
+http.csrf(csrf -> csrf.spa());
+```
+
+- **The token is masked on each request.** Since Spring Security 6, `XorCsrfTokenRequestAttributeHandler` returns a **different-looking** value each time (the secret XOR'd with random bytes), which protects against the **BREACH** attack on compressed HTTPS responses. The real secret stays the same for the session, so any of the masked values is accepted.
+
+**Follow-ups:**
+
+### Q: Why doesn't a JWT in the Authorization header need CSRF protection?
+- CSRF works because the browser adds **cookies on its own**. The `Authorization` header is **never added automatically**: your own JavaScript must set it, and scripts on `evil.com` can't read your token or send cross-site requests with custom headers unless CORS allows it.
+
+- The catch is **where the JWT lives**. If you put the JWT in a **cookie** to protect it from XSS, the browser sends it automatically again, and you need CSRF protection (or `SameSite`) back.
+
+---
+
+### Q: Doesn't the SameSite cookie attribute make CSRF tokens unnecessary?
+- **`SameSite=Lax`** (the default in modern browsers) stops cookies on cross-site `POST` requests, which blocks the classic forged form. **`SameSite=Strict`** blocks them on all cross-site requests, including links.
+
+- It's a strong **second layer**, not a replacement. Older browsers, `GET` endpoints that change state, and attacks from a **sibling subdomain** (which counts as the same site) still get through, so Spring keeps the token as the main defense.
+
+---
+
+### Q: Does CORS protect against CSRF?
+- No. **CORS controls whether a script on another site can read the response**, but a plain HTML form `POST` is sent without any CORS check, and the damage is done when the server **executes** the request.
+
+- CORS only helps indirectly: a cross-site request with a **custom header or JSON content type** needs a preflight, which your CORS config can refuse. That's one reason header-based APIs are safe, but it's not a CSRF defense on its own.
+
+---
+
+### Q: Why do you get 403 on POST in a new Spring Boot app even though you are logged in?
+- CSRF is **on by default**, so any `POST`, `PUT` or `DELETE` without a valid token is rejected with **403 Forbidden**, even for an authenticated user. This often surprises people testing with Postman or curl.
+
+- The fix depends on the app: send the token (header or `_csrf` field) if it's a **session-based** app, or disable CSRF on that chain if it's a **stateless bearer-token API**. Never disable it just to make Postman work.

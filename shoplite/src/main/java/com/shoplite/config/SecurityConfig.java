@@ -84,6 +84,8 @@ public class SecurityConfig {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // CSRF OFF: the JWT travels in the Authorization header, which a browser never adds on its own,
+                // and there is no session cookie for a forged cross-site request to ride on
                 .csrf(AbstractHttpConfigurer::disable);
         return http.build();
     }
@@ -102,7 +104,8 @@ public class SecurityConfig {
                         .permitAll())
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
-        // CSRF stays ON: the browser sends the session cookie automatically
+        // CSRF ON (default): the browser sends the JSESSIONID cookie automatically, even on a request
+        // started by another site, so every POST/PUT/PATCH/DELETE must also carry the CSRF token
         return http.build();
     }
 
