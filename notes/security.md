@@ -501,6 +501,17 @@ public UserDetails updatePassword(UserDetails user, String newEncodedPassword) {
 
 - Remember that with **Basic auth every request** does this check. That's a big reason APIs exchange the password once for a **token**: a token is checked quickly, without re-hashing the password.
 
+---
+
+### Q: Does the browser send the password to the server in plain text?
+- **Yes.** A form login sends `password=admin-pass` in the POST body, and HTTP Basic sends `Authorization: Basic YWRtaW46YWRtaW4tcGFzcw==`, which is only **Base64-encoded**, not encrypted, so anyone can decode it.
+
+- What protects it is **TLS (HTTPS)**: the whole request, including headers, cookies and body, is encrypted before it leaves the browser, and the server decrypts it to check the password. Over plain `http://` it really is readable on the network, which is fine on `localhost` but **never in production**.
+
+- The server compares it with `PasswordEncoder.matches(raw, storedHash)` against the stored **BCrypt hash**, then discards it. Spring Security even **erases credentials** from the `Authentication` after login, and the database only holds the hash.
+
+- **Hashing in the browser doesn't help**: the hash just becomes the new password ("pass-the-hash"), and the server still has to hash it again. The standard is **plain password + HTTPS + server-side hashing**, plus **HSTS**, rate limiting, never logging request bodies or `Authorization` headers, and with OAuth2 typing the password **only on the authorization server**.
+
 ## Security 9 — Session vs token auth; SessionCreationPolicy.STATELESS
 
 **Answer:**
@@ -557,6 +568,19 @@ server:
 - It means **Spring Security** won't create or use a session for the security context. Other code, like your own controller calling `request.getSession()`, can still create one.
 
 - It also turns off things that depend on the session, like **saving the original request** to redirect back after login. That's why **form login doesn't work** with `STATELESS`.
+
+---
+
+### Q: How does session-cookie authentication work step by step?
+- At login (`POST /login`), Spring Security checks the password, creates an **`HttpSession`** (a map in server memory), and stores the **`SecurityContext`** in it under `SPRING_SECURITY_CONTEXT`. It answers with `Set-Cookie: JSESSIONID=<random id>; HttpOnly`, so **only the ID** goes to the browser, never the user data.
+
+- The browser keeps the cookie in its **cookie jar** and attaches `Cookie: JSESSIONID=...` to **every** later request to that domain **automatically**. `SecurityContextHolderFilter` uses `HttpSessionSecurityContextRepository` to load the user from the session for each request, and logout **invalidates** the session.
+
+- At login Spring **changes the session ID** (session fixation protection), so an ID an attacker planted before login becomes useless. The session expires on the server after inactivity (`server.servlet.session.timeout`, default 30 min). A cookie without `Max-Age` is deleted when the browser closes.
+
+- The important cookie attributes are **`HttpOnly`** (JavaScript can't read it), **`Secure`** (sent only over HTTPS) and **`SameSite`** (`Lax` blocks cross-site POSTs, `Strict` blocks all cross-site requests). Because the cookie is sent automatically, **CSRF protection** must stay on.
+
+- An SPA on another origin must call `fetch(..., { credentials: 'include' })`, and the server must answer with **`Access-Control-Allow-Credentials: true`** and an explicit origin. To scale across instances, use **sticky sessions** or **Spring Session** with Redis or JDBC, because the session otherwise lives in one server's memory.
 
 ## Security 10 — JWT structure (header, payload, signature); signed vs encrypted
 
@@ -993,3 +1017,84 @@ http.csrf(csrf -> csrf.spa());
 - CSRF is **on by default**, so any `POST`, `PUT` or `DELETE` without a valid token is rejected with **403 Forbidden**, even for an authenticated user. This often surprises people testing with Postman or curl.
 
 - The fix depends on the app: send the token (header or `_csrf` field) if it's a **session-based** app, or disable CSRF on that chain if it's a **stateless bearer-token API**. Never disable it just to make Postman work.
+
+## Security 17 — CORS in Spring Security
+
+**Answer:**
+- **CORS (Cross-Origin Resource Sharing)** is how a server tells the **browser** which other origins may call it from JavaScript. An **origin** is scheme + host + port, so a React app on `http://localhost:5173` calling the API on `http://localhost:8080` is **cross-origin**, and by default the browser's **same-origin policy** blocks the script from reading the response.
+
+- The server opts in with response headers like **`Access-Control-Allow-Origin`**. For "non-simple" requests (an `Authorization` header, JSON body, or `PUT`/`DELETE`), the browser first sends a **preflight** `OPTIONS` request asking "may I?", and only sends the real request if the answer allows it.
+
+- In Spring Security you enable it with **`http.cors(...)`** and a **`CorsConfigurationSource`** bean. It must be handled **in the security filter chain**, because the preflight carries **no credentials**: without `.cors()`, Spring Security answers it with **401** and the browser blocks the real call.
+
+**Key points:**
+- **CORS is enforced by the browser, not the server.** The server only sends headers; the browser decides whether the script may see the response. Postman, curl and other servers ignore CORS completely, so **CORS is not an access-control mechanism** — authentication and authorization still protect the API.
+
+- **Configure it once as a bean, driven by properties.** `.cors(Customizer.withDefaults())` picks up the bean named **`corsConfigurationSource`**, and `CorsFilter` runs before authentication, so it can answer preflights.
+```java
+@Bean
+CorsConfigurationSource corsConfigurationSource(CorsProperties props) {
+    CorsConfiguration config = new CorsConfiguration();
+    config.setAllowedOrigins(props.allowedOrigins());          // e.g. http://localhost:5173
+    config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE"));
+    config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+    config.setMaxAge(Duration.ofHours(1));                      // browser caches the preflight
+    UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+    source.registerCorsConfiguration("/api/**", config);
+    return source;
+}
+
+http.securityMatcher("/api/**").cors(Customizer.withDefaults());
+```
+
+- **Simple vs preflighted requests.** A `GET` with no custom headers goes straight through, and the browser just checks `Access-Control-Allow-Origin` on the response. Anything with `Authorization`, `Content-Type: application/json` or a method like `DELETE` triggers a **preflight** first, which `setMaxAge` lets the browser cache.
+
+- **Credentials and wildcards don't mix.** `allowCredentials(true)` lets the browser send **cookies** cross-origin, and then the origin **must be explicit**, never `*`. For a bearer-token API, keep `allowCredentials` **false**: the token is sent in a header the script adds itself, so no cookies are needed.
+
+- **Expose response headers the frontend needs.** By default a script can only read a few "safe" response headers. Headers like `Location` (after `201 Created`) or `Retry-After` (after `429`) must be listed with **`setExposedHeaders`**.
+
+- **Spring MVC's `@CrossOrigin` and `WebMvcConfigurer.addCorsMappings` also exist**, but with Spring Security they run **after** the security filters. A preflight to a protected URL is rejected with 401 before MVC sees it, so with Spring Security configure CORS in the **filter chain**.
+
+**Follow-ups:**
+
+### Q: Why does my request work in Postman but fail in the browser with a CORS error?
+- Postman isn't a browser and **doesn't enforce the same-origin policy**, so it never sends a preflight or checks CORS headers. The browser does, and blocks the response if the server's headers don't allow the page's origin.
+
+- The usual causes are a missing **`.cors()`** in the security chain (preflight gets 401), the frontend's origin not being in **`allowedOrigins`** (check the exact port and `http` vs `https`), or a request header like `Authorization` missing from **`allowedHeaders`**.
+
+---
+
+### Q: Is `allowedOrigins("*")` safe?
+- For a **public, read-only API** without cookies it's acceptable, because any site may read public data anyway. For anything with user data, list the **exact frontend origins** per environment, so only your own frontends can call it from a browser.
+
+- With `allowCredentials(true)`, `*` isn't even allowed. If you need patterns like `https://*.shoplite.com`, use **`setAllowedOriginPatterns`**, but be careful: a wildcard subdomain trusts every subdomain, including forgotten ones.
+
+---
+
+### Q: How are CORS and CSRF related?
+- They solve **different problems**. **CORS** decides whether a script on another origin may **read** the response; **CSRF** is about another site making the browser **send** a request with the user's cookies.
+
+- A strict CORS config **doesn't stop CSRF**, because a plain HTML form post needs no CORS permission. And a loose CORS config with `allowCredentials(true)` makes CSRF **worse**, because the attacker's script can then read the CSRF token from your API.
+
+---
+
+### Q: How does the browser send the bearer token, and what other ways can it send credentials?
+- The browser **never adds a bearer token by itself**. The SPA gets `access_token` from the login response, stores it, and **its own JavaScript** puts it in the `Authorization: Bearer ...` header on every call, usually once in an **axios/fetch interceptor**. Spring's `BearerTokenAuthenticationFilter` reads that header.
+```js
+fetch('http://localhost:8080/api/orders', {
+  headers: { Authorization: 'Bearer ' + accessToken }
+});
+```
+
+- Request headers come in two kinds. The browser adds **`Host`, `Origin`, `Referer`, `User-Agent` and `Cookie` automatically**, and JavaScript can't set or change these ("forbidden headers"). **`Authorization`, `Content-Type` and custom headers** are set by your code, and on a cross-origin call they trigger a **CORS preflight**. That split is why **cookies need CSRF protection and bearer headers don't**.
+
+- Where the SPA keeps the token is a trade-off. **In memory** is safest but is lost on reload, so the SPA refreshes it. **`localStorage`** survives reloads but **any script can read it**, so an XSS bug can steal it. An **`HttpOnly` cookie** hides it from scripts, but the browser then sends it automatically, so **CSRF protection is needed again**.
+
+- **Other ways to send credentials:**
+  - **Session cookie** (`Cookie: JSESSIONID=...`) is sent automatically. It's used by classic web apps and BFFs, and needs CSRF protection.
+  - **HTTP Basic** (`Authorization: Basic ...`): after a `401` with `WWW-Authenticate: Basic`, the browser shows a popup, then **remembers and resends** the credentials, so it also needs CSRF protection.
+  - **Query parameter** (`?access_token=...`) is allowed by RFC 6750 but **discouraged**, because URLs leak into logs, history and `Referer`. It's mainly used for **WebSocket/SSE**, where browser APIs can't set headers.
+  - **Form body** (`access_token=...` in a form-encoded POST) is rarely used.
+  - **Client certificate (mTLS)** is presented during the TLS handshake, not in a header. It's used in banking and internal tools.
+
+- Spring's **`DefaultBearerTokenResolver`** reads **only the `Authorization` header** by default. Reading the token from a query parameter or form body must be switched on with `setAllowUriQueryParameter(true)` or `setAllowFormEncodedBodyParameter(true)`.

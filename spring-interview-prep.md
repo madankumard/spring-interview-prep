@@ -74,7 +74,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] Stateless JWT using OAuth2 Resource Server (issue tokens from an auth endpoint or Keycloak)
 - [x] Roles vs authorities; @PreAuthorize on service methods
 - [x] Custom AuthenticationEntryPoint (401) and AccessDeniedHandler (403)
-- [ ] CORS config for a frontend origin; explain why CSRF is disabled for stateless API
+- [x] CORS config for a frontend origin; explain why CSRF is disabled for stateless API
 - [ ] Rate-limit login attempts
 
 ### Phase 6 — Testing (woven in, plus 2 dedicated days) → Testing section
@@ -283,7 +283,7 @@ You don't need to do them separately — answering the questions in order covers
 
 **Attacks & protection**
 - [x] ⭐ **16.** CSRF — when to disable, when not to
-- [ ] **17.** CORS in Spring Security
+- [x] **17.** CORS in Spring Security
 - [ ] **18.** REST API security best practices (incl. brute-force protection, rate limiting)
 
 **Testing**

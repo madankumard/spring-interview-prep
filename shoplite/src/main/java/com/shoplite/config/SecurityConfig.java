@@ -45,6 +45,7 @@ public class SecurityConfig {
     @Order(2)
     SecurityFilterChain tokenSecurityFilterChain(HttpSecurity http) throws Exception {
         http.securityMatcher("/api/auth/token")
+                .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(auth -> auth
                         .anyRequest().authenticated())
                 .httpBasic(Customizer.withDefaults())
@@ -60,6 +61,8 @@ public class SecurityConfig {
                                                RestAuthenticationEntryPoint authenticationEntryPoint,
                                                RestAccessDeniedHandler accessDeniedHandler) throws Exception {
         http.securityMatcher("/api/**")
+                // CorsFilter runs before authentication, so a preflight (which carries no token) gets 200, not 401
+                .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(auth -> auth
                         // refresh: the refresh token in the body is the credential
                         .requestMatchers(HttpMethod.POST, "/api/auth/refresh").permitAll()
