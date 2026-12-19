@@ -1,12 +1,12 @@
 package com.shoplite.security;
 
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.userdetails.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.util.*;
 
 @Service
@@ -21,9 +21,11 @@ public class JpaUserDetailsService implements UserDetailsService, UserDetailsPas
             "ADMIN", Set.of("product:write","order:cancel","payment:read"));
 
     private final AppUserRepository appUserRepository;
+    private final Clock clock;
 
-    public JpaUserDetailsService(AppUserRepository appUserRepository) {
+    public JpaUserDetailsService(AppUserRepository appUserRepository, Clock clock) {
         this.appUserRepository = appUserRepository;
+        this.clock = clock;
     }
 
     @Override
@@ -40,7 +42,8 @@ public class JpaUserDetailsService implements UserDetailsService, UserDetailsPas
                 .password(user.getPasswordHash())
                 .authorities(authorities.toArray(String[]::new))
                 .disabled(!user.isEnabled())
-                .accountLocked(user.isLocked())
+                // admin lock OR temporary brute-force lock -> LockedException before the password is checked
+                .accountLocked(user.isLockedAt(clock.instant()))
                 .build();
     }
 

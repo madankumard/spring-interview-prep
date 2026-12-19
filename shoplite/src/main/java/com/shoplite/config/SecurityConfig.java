@@ -1,7 +1,10 @@
 package com.shoplite.config;
 
+import com.shoplite.security.ProblemResponseWriter;
 import com.shoplite.security.RestAccessDeniedHandler;
 import com.shoplite.security.RestAuthenticationEntryPoint;
+import com.shoplite.security.protection.RateLimitFilter;
+import com.shoplite.security.protection.RateLimitProperties;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,7 +20,9 @@ import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 
 import java.util.Map;
 
@@ -43,9 +48,15 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    SecurityFilterChain tokenSecurityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain tokenSecurityFilterChain(HttpSecurity http,
+                                                 RateLimitProperties rateLimits,
+                                                 ProblemResponseWriter problemWriter) throws Exception {
         http.securityMatcher("/api/auth/token")
+                // the SPA logs in from another origin: answer its preflight before Basic auth runs
                 .cors(Customizer.withDefaults())
+                // per-IP login limit BEFORE Basic auth: a blocked attempt costs no BCrypt check and no DB query
+                .addFilterBefore(new RateLimitFilter("login",rateLimits.login(), problemWriter),
+                        BasicAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .anyRequest().authenticated())
                 .httpBasic(Customizer.withDefaults())
@@ -59,10 +70,15 @@ public class SecurityConfig {
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http,
                                                JwtAuthenticationConverter jwtAuthenticationConverter,
                                                RestAuthenticationEntryPoint authenticationEntryPoint,
-                                               RestAccessDeniedHandler accessDeniedHandler) throws Exception {
+                                               RestAccessDeniedHandler accessDeniedHandler,
+                                               RateLimitProperties rateLimits,
+                                               ProblemResponseWriter problemWriter) throws Exception {
         http.securityMatcher("/api/**")
                 // CorsFilter runs before authentication, so a preflight (which carries no token) gets 200, not 401
                 .cors(Customizer.withDefaults())
+                // per-IP API limit before the JWT is parsed and verified
+                .addFilterBefore(new RateLimitFilter("api", rateLimits.api(), problemWriter),
+                        BearerTokenAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         // refresh: the refresh token in the body is the credential
                         .requestMatchers(HttpMethod.POST, "/api/auth/refresh").permitAll()

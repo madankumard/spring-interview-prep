@@ -75,7 +75,7 @@ You don't need to do them separately — answering the questions in order covers
 - [x] Roles vs authorities; @PreAuthorize on service methods
 - [x] Custom AuthenticationEntryPoint (401) and AccessDeniedHandler (403)
 - [x] CORS config for a frontend origin; explain why CSRF is disabled for stateless API
-- [ ] Rate-limit login attempts
+- [x] Rate-limit login attempts
 
 ### Phase 6 — Testing (woven in, plus 2 dedicated days) → Testing section
 - [ ] Unit tests with JUnit 5 + Mockito for services
@@ -284,7 +284,7 @@ You don't need to do them separately — answering the questions in order covers
 **Attacks & protection**
 - [x] ⭐ **16.** CSRF — when to disable, when not to
 - [x] **17.** CORS in Spring Security
-- [ ] **18.** REST API security best practices (incl. brute-force protection, rate limiting)
+- [x] **18.** REST API security best practices (incl. brute-force protection, rate limiting)
 
 **Testing**
 - [ ] **19.** Testing with @WithMockUser, jwt(), csrf()

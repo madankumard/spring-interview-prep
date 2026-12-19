@@ -1098,3 +1098,71 @@ fetch('http://localhost:8080/api/orders', {
   - **Client certificate (mTLS)** is presented during the TLS handshake, not in a header. It's used in banking and internal tools.
 
 - Spring's **`DefaultBearerTokenResolver`** reads **only the `Authorization` header** by default. Reading the token from a query parameter or form body must be switched on with `setAllowUriQueryParameter(true)` or `setAllowFormEncodedBodyParameter(true)`.
+
+## Security 18 — REST API security best practices (incl. brute-force protection, rate limiting)
+
+**Answer:**
+- Secure a REST API in **layers**: **HTTPS everywhere**, **stateless authentication** with short-lived tokens, **authorization on every endpoint** (deny by default, least privilege), **input validation**, and **error responses that leak nothing** (no stack traces, no "user not found" vs "wrong password").
+
+- Protect the login against **brute force** in two ways. **Account lockout** locks one user after N failed passwords for a while, which stops guessing one account. **Rate limiting** caps how many requests one **client (IP or API key)** may send per minute, which stops one attacker from trying many accounts or flooding the API.
+
+- Rate limiting is usually done with the **token bucket** algorithm (in Java, **Bucket4j**): each client has a bucket of N tokens that refills over time, each request takes one, and an empty bucket means **429 Too Many Requests** with a `Retry-After` header. In production it often runs at the **API gateway**, with a **shared store like Redis** so all instances count together.
+
+**Key points:**
+- **Transport and tokens.** Use **HTTPS + HSTS** so credentials and tokens are never readable on the network. Keep access tokens **short-lived** (minutes) with **rotating refresh tokens**, validate `iss`, `aud` and `exp`, and never put tokens in URLs.
+
+- **Authorization.** Make the default **deny** (`anyRequest().denyAll()` or `.authenticated()`), check **permissions** with `@PreAuthorize` on service methods, and check **ownership** ("is this order yours?") so users can't read other users' data by changing an ID (**IDOR**, the top API risk in OWASP).
+
+- **Input and output.** Validate every request body with **Bean Validation** and limit sizes (page size, body size). Return **DTOs**, never entities, so internal fields (password hashes, internal flags) are never exposed. Use **ProblemDetail** for errors, with no stack traces or SQL messages.
+
+- **Account lockout via authentication events.** Spring publishes **`AuthenticationFailureBadCredentialsEvent`** and **`AuthenticationSuccessEvent`** for every username/password login. A listener counts failures per user and sets **`locked_until`**; `UserDetails.accountLocked(true)` then makes Spring reject the login **before** checking the password.
+```java
+@EventListener
+@Transactional
+public void onFailure(AuthenticationFailureBadCredentialsEvent event) {
+    users.findForUpdateByUsername(event.getAuthentication().getName())
+         .ifPresent(user -> user.registerFailedLogin(clock.instant(), 5, Duration.ofMinutes(15)));
+}
+```
+
+- **Rate limiting with Bucket4j** in a filter placed **before authentication**, so a blocked request never costs a BCrypt check or a DB query. One bucket per client IP, kept in a **Caffeine cache** with expiry so idle clients don't leak memory.
+```java
+Bucket bucket = Bucket.builder()
+        .addLimit(Bandwidth.builder().capacity(10).refillGreedy(10, Duration.ofMinutes(1)).build())
+        .build();
+ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
+if (!probe.isConsumed()) {
+    response.setHeader("Retry-After", String.valueOf(Math.ceilDiv(probe.getNanosToWaitForRefill(), 1_000_000_000L)));
+    response.setStatus(429);
+}
+```
+
+- **Operational basics.** Keep **secrets** out of Git (env vars, Vault, Kubernetes secrets). Keep Spring Security's **default headers** (`X-Content-Type-Options`, `X-Frame-Options`, `Cache-Control`). Lock down **Actuator** endpoints. **Log security events** (failed logins, lockouts, 403s), but never passwords or tokens. Keep dependencies patched.
+
+**Follow-ups:**
+
+### Q: Account lockout vs rate limiting — why do you need both?
+- **Lockout** protects **one account**: after 5 wrong passwords for `admin`, `admin` is locked for 15 minutes, whoever is guessing. But an attacker can try **one password against thousands of accounts** ("password spraying") and never trigger a lockout.
+
+- **Rate limiting** protects **the endpoint per client**: one IP may only make, say, 10 login attempts a minute, whatever the usernames are. The two together slow down both kinds of attack. Lockout also has a downside: an attacker can **lock real users out** on purpose, so keep lock durations short and add rate limiting or a CAPTCHA.
+
+---
+
+### Q: Why should a locked account and a wrong password return the same response?
+- If the API says "account locked" or "user not found", an attacker learns **which usernames exist** (**user enumeration**) and can target them. So the login answers a generic **401** in every failure case.
+
+- Spring already does this: `DaoAuthenticationProvider` turns "user not found" into `BadCredentialsException`, and HTTP Basic returns the same 401 for a locked account. The real reason goes to the **server log**, where support staff can see it.
+
+---
+
+### Q: How do you rate-limit when the app runs on several instances?
+- An in-memory bucket counts **per instance**, so with 3 instances the real limit is 3× higher, and it resets when an instance restarts. For a shared limit, keep the buckets in **Redis** (Bucket4j has a Redis `ProxyManager` using Lettuce or Redisson), so every instance consumes from the same bucket.
+
+- Often the limit lives **in front of the app** instead: an **API gateway** (Spring Cloud Gateway's `RequestRateLimiter` with Redis, Kong, NGINX, AWS API Gateway) or a WAF. The app keeps its own limit on sensitive endpoints like login as a second layer.
+
+---
+
+### Q: How do you get the real client IP behind a load balancer?
+- Behind a proxy, `request.getRemoteAddr()` returns the **proxy's IP**, so every user would share one bucket. The proxy passes the original IP in **`X-Forwarded-For`**.
+
+- Don't read that header yourself, because a client can fake it. Set **`server.forward-headers-strategy: native`** (or `framework`) and configure which proxies are trusted; then `getRemoteAddr()` returns the real client IP only when the header came from a trusted proxy.

@@ -69,6 +69,18 @@ shoplite:
       key-id: shoplite-2026-12
       private-key: file:./secrets/jwt/private.pem
       public-key: file:./secrets/jwt/public.pem
+    login-protection:
+      max-failed-attempts: 5
+      lock-duration: 15m
+    rate-limit:
+      login:
+        capacity: 10
+        period: 1m
+        max-tracked-clients: 100000
+      api:
+        capacity: 100
+        period: 1m
+        max-tracked-clients: 100000
   cors:
     allowed-origins:
       - http://localhost:5173
@@ -84,6 +96,8 @@ shoplite:
       - API-Version
     exposed-headers:
       - Location
+      - Retry-After
+      - X-RateLimit-Remaining
     allow-credentials: false
     max-age: 1h
 
