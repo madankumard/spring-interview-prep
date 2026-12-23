@@ -1,0 +1,78 @@
+server:
+  port: 9002
+
+spring:
+  application:
+    name: order-service
+  datasource:
+    url: jdbc:postgresql://localhost:5433/order_db?reWriteBatchedInserts=true&ApplicationName=order-service
+    username: order_user
+    password: order_pass
+    hikari:
+      pool-name: order-pool
+      maximum-pool-size: 10
+      minimum-idle: 10
+      connection-timeout: 5000
+      max-lifetime: 1800000
+      keepalive-time: 300000
+      leak-detection-threshold: 20000
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+        default_batch_fetch_size: 50
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+  http:
+    serviceclient:
+      product-service:
+        # hard-coded host:port on purpose until M7 (Eureka): feel the pain before service discovery fixes it
+        base-url: http://localhost:9001
+        connect-timeout: 2s
+        read-timeout: 3s
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:9000/.well-known/jwks.json
+          issuer-uri: http://localhost:9000
+          audiences:
+            - shoplite-api
+          authorities-claim-name: authorities
+          authority-prefix: ""   # claim already holds ROLE_USER, order:create, ...
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,loggers,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+      roles: ACTUATOR
+  info:
+    env:
+      enabled: true
+    java:
+      enabled: true
+
+info:
+  app:
+    name: order-service
+    version: 0.0.1
+
+logging:
+  level:
+    com.shoplite.order: INFO
+    org.hibernate.SQL: DEBUG
+    org.springframework.web.client.RestClient: DEBUG
+  pattern:
+    level: "%5p [rid=%X{requestId:-}]"

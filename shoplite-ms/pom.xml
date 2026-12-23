@@ -20,7 +20,8 @@
     <modules>
         <module>product-service</module>
         <module>auth-service</module>
-        <!-- next: order-service (M3), ... -->
+        <module>order-service</module>
+        <!-- next: config-server (M6), discovery-server (M7), gateway (M8) -->
     </modules>
 
     <properties>

@@ -98,6 +98,28 @@ public class ProductService {
                 });
     }
 
+    /**
+     * Reserves stock for all lines of one order in ONE local transaction: either every line is
+     * decremented or none is (OutOfStockException / ProductNotFoundException roll everything back).
+     * Rows are locked in id order so two concurrent orders can't deadlock each other.
+     */
+    @Transactional
+    public List<ReservedProduct> reserveStock(List<StockReservationRequest.Line> lines) {
+        Map<Long, Integer> quantityByProduct = lines.stream()
+                .collect(Collectors.toMap(StockReservationRequest.Line::productId,
+                        StockReservationRequest.Line::quantity, Integer::sum, TreeMap::new));
+
+        List<ReservedProduct> reserved = new ArrayList<>();
+        quantityByProduct.forEach((productId, quantity) -> {
+            Product product = productRepository.findForUpdateById(productId)
+                    .orElseThrow(() -> new ProductNotFoundException(productId));
+            product.reserveStock(quantity);
+            reserved.add(ReservedProduct.from(product));
+        });
+        log.info("Reserved stock {}", quantityByProduct);
+        return reserved;
+    }
+
     @Transactional
     public Product restock(Long id, int quantity) {
         Product product = productRepository.findById(id)

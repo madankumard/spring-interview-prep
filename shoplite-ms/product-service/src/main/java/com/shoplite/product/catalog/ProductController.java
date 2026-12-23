@@ -104,6 +104,12 @@ public class ProductController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    // called by order-service when an order is placed (token relayed from the customer: needs order:create)
+    @PostMapping(path = "/reservations", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public List<ReservedProduct> reserve(@Valid @RequestBody StockReservationRequest request) {
+        return productService.reserveStock(request.items());
+    }
+
     @PostMapping(path = "/{id}/restock", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ProductResponse restock(@PathVariable Long id, @Valid @RequestBody RestockRequest request) {
         return ProductResponse.from(productService.restock(id, request.quantity()));

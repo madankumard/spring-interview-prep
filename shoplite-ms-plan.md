@@ -84,6 +84,13 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 
 - **Sync REST** is used where order-service needs an answer right away (product exists,
   price, enough stock).
+- **Stock reservation (M3):** `POST /api/products/reservations` reserves all lines of one order
+  in one product-service transaction and returns the name + price snapshot. order-service
+  relays the caller's JWT, and the endpoint requires `order:create`.
+- **Known gap until M10:** a declined payment rolls back the order locally, but the stock
+  reserved in product-service stays reserved.
+- `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
+  gets a specific route for it in M8.
 - **Saga (orchestration)** in order-service: reserve stock, then charge the payment.
   If the payment fails, release stock as the compensation.
 - **Security:** auth-service signs tokens with the private key. Every other service is a

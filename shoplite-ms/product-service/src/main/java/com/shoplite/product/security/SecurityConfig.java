@@ -51,6 +51,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // catalog: public reads
                         .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
+                        // stock reservations: called by order-service with the customer's relayed token
+                        .requestMatchers(HttpMethod.POST, "/api/products/reservations").hasAuthority("order:create")
                         // reviews: narrower than the product-write rule below, so it must come first
                         .requestMatchers(HttpMethod.POST, "/api/products/*/reviews").hasAuthority("review:create")
                         // catalog writes: admins only
