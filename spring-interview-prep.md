@@ -88,14 +88,12 @@ You don't need to do them separately — answering the questions in order covers
 ### Phase 7 — Split into microservices (5–7 days) → Microservices + Cloud sections
 - [ ] Split into product-service, order-service, inventory-service
 - [ ] Spring Cloud Gateway in front (routes, auth at gateway, rate limiting)
-- [ ] Eureka (or Kubernetes services) for discovery; Config Server for shared config
+- [ ] Eureka for discovery; Config Server for shared config
 - [ ] Service-to-service calls with HTTP interface clients (@HttpExchange)
 - [ ] Resilience4j circuit breaker + retry + timeout with fallback
-- [ ] Kafka: order-placed event → inventory reserves stock (idempotent consumer)
-- [ ] Saga (choreography) for order → payment → inventory, with compensation
-- [ ] Transactional Outbox for reliable event publishing
+- [ ] Redis cache for product lookups (@Cacheable, TTL, eviction on update)
 - [ ] Micrometer Tracing + Zipkin; trace ID in every log line
-- [ ] docker-compose for everything; optional: deploy to local Kubernetes (kind/minikube)
+- [ ] docker-compose for everything
 - [ ] Contract test between order-service and inventory-service
 
 ### Phase 8 — Modern extras (optional, 1–2 days)
@@ -286,33 +284,30 @@ You don't need to do them separately — answering the questions in order covers
 - [x] **17.** CORS in Spring Security
 - [x] **18.** REST API security best practices (incl. brute-force protection, rate limiting)
 
-**Testing**
-- [ ] **19.** Testing with @WithMockUser, jwt(), csrf()
-
 ---
 
 ### 7. Microservices — concepts & patterns (ID: MS)
 
 **Fundamentals**
-- [ ] **1.** Monolith vs microservices; when NOT to use microservices
-- [ ] **2.** Decomposition — bounded contexts / DDD
-- [ ] **3.** Database per service — why, and the problems it creates
-- [ ] **4.** Sync (REST) vs async (messaging) communication
+- [x] **1.** Monolith vs modular monolith vs microservices; when NOT to use microservices
+- [x] **2.** How to split a monolith into services — by business capability, DDD bounded contexts; migrating step by step with Strangler Fig
+- [x] **3.** Database per service — why, and the problems it creates
+- [x] **4.** Sync (REST) vs async (messaging) communication
 
 **Data consistency**
-- [ ] ⭐ **5.** Why avoid distributed transactions / 2PC
-- [ ] ⭐ **6.** Saga — choreography vs orchestration
-- [ ] ⭐ **7.** Transactional Outbox
-- [ ] ⭐ **8.** Eventual consistency, idempotent consumers
-- [ ] **9.** CQRS and event sourcing basics
+- [x] ⭐ **5.** Why avoid distributed transactions / 2PC
+- [x] ⭐ **6.** Saga — choreography vs orchestration
+- [x] ⭐ **7.** Transactional Outbox
+- [x] ⭐ **8.** Eventual consistency, CAP theorem, idempotent consumers
+- [x] **9.** CQRS and event sourcing basics
 
-**Resilience & messaging**
-- [ ] ⭐ **10.** Circuit breaker, retry, timeout, bulkhead, rate limiter — with Resilience4j (circuit breaker states, fallbacks)
-- [ ] **11.** Kafka — topics, partitions, consumer groups, ordering
+**Resilience & performance**
+- [x] ⭐ **10.** Circuit breaker, retry, timeout, bulkhead, rate limiter — with Resilience4j (circuit breaker states, fallbacks)
+- [ ] **11.** Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
 
 **Operations**
-- [ ] **12.** Docker, Kubernetes basics, blue-green / canary
-- [ ] **13.** Securing service-to-service calls (token relay, Client Credentials, mTLS)
+- [ ] **12.** Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
+- [ ] **13.** Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14)
 
 ---
 
@@ -323,9 +318,8 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] **3.** Service discovery — client-side vs server-side; Eureka (registration, heartbeats, self-preservation) + Spring Cloud LoadBalancer
 - [ ] ⭐ **4.** Spring Cloud Gateway — routes, predicates, filters, rate limiting, auth; API Gateway vs Backend-for-Frontend
 - [ ] **5.** OpenFeign vs HTTP interface clients
-- [ ] **6.** Spring Cloud Stream (Kafka/RabbitMQ binders, functional consumers)
-- [ ] **7.** Distributed tracing — Micrometer Tracing + Zipkin / OpenTelemetry; centralized logging, correlation IDs
-- [ ] **8.** On Kubernetes: Eureka/Config Server vs K8s Services/ConfigMaps/Secrets
+- [ ] **6.** Distributed tracing — Micrometer Tracing + Zipkin / OpenTelemetry; centralized logging, correlation IDs
+- [ ] **7.** On Kubernetes: Eureka/Config Server vs K8s Services/ConfigMaps/Secrets
 
 ---
 
@@ -340,11 +334,11 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] ⭐ **4.** @SpringBootTest vs slices (@WebMvcTest, @DataJpaTest, @JsonTest, @RestClientTest); TestContext caching, cost of @DirtiesContext
 - [ ] ⭐ **5.** @MockitoBean / @MockitoSpyBean vs plain Mockito; @MockBean removed
 - [ ] **6.** Testing the web layer — MockMvc / MockMvcTester vs RANDOM_PORT with RestTestClient / WebTestClient
+- [ ] **7.** Security testing — @WithMockUser, jwt(), csrf()
 
 **Integration testing**
-- [ ] ⭐ **7.** Testcontainers vs H2; @ServiceConnection, @DynamicPropertySource
-- [ ] **8.** WireMock / MockRestServiceServer
-- [ ] **9.** Testing Kafka (embedded vs Testcontainers)
+- [ ] ⭐ **8.** Testcontainers vs H2; @ServiceConnection, @DynamicPropertySource
+- [ ] **9.** WireMock / MockRestServiceServer
 - [ ] **10.** @Transactional in tests — rollback and pitfalls
 
 **Microservice testing**
