@@ -1,0 +1,114 @@
+# ShopLite-MS — Architecture Plan
+
+Initial plan for splitting the `shoplite/` monolith into `shoplite-ms/`. It's a living
+document, so it can change as we build.
+
+## 1. Bounded contexts
+
+| Monolith package | Business capability | Goes to |
+|---|---|---|
+| `product`, `review`, `pricing` | **Catalog**: what we sell, its price and reviews | **product-service** |
+| `order`, `payment`, `notification`, `tax` | **Ordering**: placing, paying for and tracking orders | **order-service** |
+| `security` (users, JWT, refresh tokens, lockout, login rate limit) | **Identity**: who you are | **auth-service** |
+| `web`, `monitoring`, `common`, `config` | Cross-cutting | **copied** into each service (no shared lib) |
+| `playground`, `injection`, `lifecycle`, `concurrency`, `cart`, `admin`, `report` | Learning demos | **left behind** in the monolith |
+
+## 2. Services
+
+| Service | Port | Owns |
+|---|---|---|
+| **auth-service** | 9000 | issues JWTs, JWKS endpoint, login, refresh, logout |
+| **product-service** | 8081 | products, **stock**, reviews, currency conversion |
+| **order-service** | 8082 | orders, order items, notes, payment attempts, notifications |
+| **config-server** | 8888 | shared config from a folder in the repo |
+| **discovery-server** (Eureka) | 8761 | service registry |
+| **gateway** | 8080 | single entry point for clients |
+| Postgres | 5433 | one container, three databases |
+| Zipkin | 9411 | tracing UI |
+
+Decisions:
+- **Stock stays in product-service.** An inventory-service is an optional later split.
+- **Payment stays inside order-service.**
+- **No shared `common` module.** Small cross-cutting classes are copied into each service,
+  so the services don't depend on each other's code.
+
+## 3. Data ownership (database per service)
+
+- One Postgres 18 container (port 5433, volume `shoplite-ms-pgdata`) with three databases,
+  each with its own user: `auth_db`, `product_db`, `order_db`.
+- Monolith migrations divided between the services, each starting again at V1:
+  - product-service: V1–V4, V9, V11 (products, reviews, stock, audit, version)
+  - order-service: V5–V8, V10 (orders, notes, status/payment/shipping, feed index, payment attempts)
+  - auth-service: V12–V14 (app users, refresh tokens, login lockout)
+- `OrderItem` loses its `@ManyToOne Product` and stores `productId` plus a **snapshot**
+  of the product name and unit price, copied when the order is placed. There is no
+  foreign key across services.
+
+## 4. Communication
+
+```
+Client ──► gateway :8080 ──► auth-service      /api/auth/**
+                         ├─► product-service   /api/products/**
+                         └─► order-service     /api/orders/**, /api/payments/**
+
+order-service ──REST (@HttpExchange + Resilience4j)──► product-service
+      • GET product (name and price for the snapshot)
+      • POST reserve stock / release stock   ← Saga steps
+
+every service ──fetch public keys──► auth-service /.well-known/jwks.json
+order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 code revisit)
+```
+
+- **Sync REST** is used where order-service needs an answer right away (product exists,
+  price, enough stock).
+- **Saga (orchestration)** in order-service: reserve stock, then charge the payment.
+  If the payment fails, release stock as the compensation.
+- **Security:** auth-service signs tokens with the private key. Every other service is a
+  resource server that validates tokens with the public key from JWKS
+  (`jwk-set-uri`). The gateway adds TokenRelay in M8.
+- **No Kafka** (separate project): async work goes through the outbox relay over REST.
+
+## 5. Build order (each milestone ends runnable)
+
+| # | Milestone | Covers |
+|---|---|---|
+| M0 | Tag `monolith-final`; parent pom; `compose.yaml` with Postgres (3 databases) | — |
+| M1 | **product-service** running on its own, tested in Postman | MS 2, 3 |
+| M2 | **auth-service** issuing tokens; product-service validates them via JWKS | — |
+| M3 | **order-service** calling product-service over REST, with the product snapshot | MS 4, Cloud 5 |
+| M4 | Resilience4j on order → product | MS 10 |
+| M5 | Liveness and readiness probes on every service | MS 11 |
+| M6 | config-server | Cloud 2 |
+| M7 | discovery-server; order-service finds product-service by name | Cloud 3 |
+| M8 | gateway in front; TokenRelay | Cloud 4, MS 12 |
+| M9 | Tracing with Zipkin | Cloud 6 |
+| M10 | Saga, Outbox and idempotent-consumer code | MS 5–8 code |
+| M11 | Everything in docker-compose; contract test between order and product | Test 11 |
+
+- Until M7, services call each other with hard-coded `localhost` URLs, on purpose, so the
+  need for service discovery is felt before Eureka fixes it.
+- M0–M3 are the initial setup that Claude creates (moving the monolith code), one service
+  at a time after a short discussion. From M4 on, new code is shown in chat and typed by hand.
+
+## 6. Repo layout
+
+```
+shoplite-ms/
+├── pom.xml                 parent (Boot 4.1.2, Spring Cloud 2026.0.1 BOM, Java 25)
+├── compose.yaml            postgres (+ zipkin later)
+├── docker/postgres/init.sql   creates auth_db, product_db, order_db + users
+├── secrets/jwt/            key pair (auth-service only needs the private key)
+├── auth-service/
+├── product-service/
+├── order-service/
+├── config-server/          (M6)
+├── config-repo/            (M6) shared YAML served by config-server
+├── discovery-server/       (M7)
+└── gateway/                (M8)
+```
+
+## 7. Open for later
+
+- Extract inventory-service from product-service (stock writes vs catalog reads).
+- Extract payment-service from order-service (longer Saga).
+- One Postgres container per service instead of one shared container.

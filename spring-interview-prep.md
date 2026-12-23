@@ -5,12 +5,12 @@
 **Daily workflow (with Claude Code, see CLAUDE.md):**
 1. Pick the next question and ask Claude Code by its ID, e.g. `Core 5` or `JPA 14`.
 2. Claude answers interview-style, shows code where useful, and appends the answer to `notes/<topic>.md`.
-3. Type the code yourself into the ShopLite project and run it.
+3. Type the code yourself into the ShopLite project (`shoplite/`, or `shoplite-ms/` from Phase 7 on) and run it.
 4. Tick `[x]` here once you can **explain it out loud** AND **point to code** that shows it.
 
 **Question IDs:** `Core`, `Boot`, `REST`, `JPA`, `AOP`, `Security`, `MS` (Microservices), `Cloud`, `Test` + number.
 
-**Suggested order:** Core → Boot → REST → JPA → AOP → Security → Test → MS → Cloud.
+**Suggested order:** Core → Boot → REST → JPA → AOP → Security → Test → MS 1–10 → Phase 7 split (MS 11, Cloud 1–4, MS 12, Cloud 5–7, Test 11).
 This follows the project phases in Part 1, so the code builds up naturally.
 
 ⭐ = high priority (do these first if short on time).
@@ -86,15 +86,25 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] WireMock for an external "payment" API
 
 ### Phase 7 — Split into microservices (5–7 days) → Microservices + Cloud sections
-- [ ] Split into product-service, order-service, inventory-service
-- [ ] Spring Cloud Gateway in front (routes, auth at gateway, rate limiting)
-- [ ] Eureka for discovery; Config Server for shared config
-- [ ] Service-to-service calls with HTTP interface clients (@HttpExchange)
-- [ ] Resilience4j circuit breaker + retry + timeout with fallback
-- [ ] Redis cache for product lookups (@Cacheable, TTL, eviction on update)
-- [ ] Micrometer Tracing + Zipkin; trace ID in every log line
+Built in a new project **`shoplite-ms/`** (multi-module Maven, own IntelliJ window, own `compose.yaml`).
+The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps in this order:
+- [ ] Freeze the monolith: git tag `monolith-final`
+- [ ] Create `shoplite-ms/` parent pom; product-service (8081) + order-service (8082), each with its own database → MS 2, 3
+- [ ] order-service calls product-service with HTTP interface clients (@HttpExchange) → MS 4, Cloud 5
+- [ ] Move Resilience4j circuit breaker + retry + timeout with fallback onto that call → MS 10
+- [ ] Liveness/readiness probes on every service → MS 11
+- [ ] Config Server (8888) for shared config → Cloud 2
+- [ ] Eureka discovery-server (8761) + Spring Cloud LoadBalancer → Cloud 3
+- [ ] Spring Cloud Gateway (8080) in front: routes, rate limiting → Cloud 4
+- [ ] Auth at the gateway + TokenRelay to the services → MS 12
+- [ ] Micrometer Tracing + Zipkin; trace ID in every log line → Cloud 6
+- [ ] Coding revisit of MS questions that need several services (ask as `MS N code`):
+  - [ ] Saga (orchestration over REST): order-service reserves stock in product-service, cancels the reservation when payment fails → MS 5, 6
+  - [ ] Transactional Outbox: order-service writes an event row in the same transaction; a scheduled relay sends it to product-service → MS 7
+  - [ ] Idempotent consumer: product-service ignores a duplicate event/request (processed-event table or idempotency key) → MS 8
 - [ ] docker-compose for everything
-- [ ] Contract test between order-service and inventory-service
+- [ ] Contract test between order-service and product-service → Test 11
+- [ ] (Optional) inventory-service as a third service
 
 ### Phase 8 — Modern extras (optional, 1–2 days)
 - [ ] Buildpacks image (`mvnw spring-boot:build-image`), layered jars
@@ -301,13 +311,12 @@ You don't need to do them separately — answering the questions in order covers
 - [x] ⭐ **8.** Eventual consistency, CAP theorem, idempotent consumers
 - [x] **9.** CQRS and event sourcing basics
 
-**Resilience & performance**
+**Resilience**
 - [x] ⭐ **10.** Circuit breaker, retry, timeout, bulkhead, rate limiter — with Resilience4j (circuit breaker states, fallbacks)
-- [ ] **11.** Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
 
 **Operations**
-- [ ] **12.** Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
-- [ ] **13.** Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14)
+- [ ] **11.** Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
+- [ ] **12.** Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14) — do after Cloud 4 (needs the gateway)
 
 ---
 

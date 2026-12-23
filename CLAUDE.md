@@ -10,6 +10,31 @@ We go through the questions one by one. I type all project code myself.
 - Project location: `shoplite/` (Maven project inside this repo). You may **read** it
   any time to fit code to what I've actually typed (packages, class names, config).
   Never edit it.
+- Microservices project: `shoplite-ms/` (Maven multi-module build inside this repo,
+  opened in its own IntelliJ window, own `compose.yaml`). It's the split of ShopLite
+  built in Phase 7. Read it any time.
+  - **Exception — initial setup is yours:** when I ask, you create the `shoplite-ms/`
+    parent build and each service **one at a time**, moving the code I already typed in
+    `shoplite/` into it (so I don't retype it). We discuss each service before you
+    create it. Don't start until I say so.
+  - After a service exists, the normal rule applies: new code for a question is shown
+    in chat and I type it; never edit `shoplite-ms/` again unless I ask.
+  - Architecture, ports, data ownership and build order live in `shoplite-ms-plan.md`
+    (repo root). Follow it and update it when we change the plan.
+  - Modules and ports: `gateway` 8080, `auth-service` 9000, `product-service` 8081,
+    `order-service` 8082, `discovery-server` (Eureka) 8761, `config-server` 8888.
+    Add `inventory-service` only if I ask. Each service has its own database.
+  - Base package per service: `com.shoplite.<service>` (e.g. `com.shoplite.product`).
+- Which project to target:
+  - Phase 7 items, MS 11–12 and all Cloud questions → code goes into `shoplite-ms/`.
+  - MS questions that need several services (Saga MS 5–6, Outbox MS 7, idempotent
+    consumer MS 8) get a **coding revisit** in `shoplite-ms/` once the services exist.
+    I'll ask as `MS N code`. The notes for them already exist, so only add to the notes
+    what's new (no repeated answer); the chat gets code + Steps & Verify as usual.
+    No Kafka (separate project): use REST calls and a scheduled outbox relay.
+  - Everything else → code goes into `shoplite/`.
+  - `shoplite/` is frozen as the "before" monolith (git tag `monolith-final`).
+    Read it as the source when moving code into a service.
 - Part 1 of `spring-interview-prep.md` describes how the app grows phase by phase.
   Fit code examples into the current state of the project.
 
@@ -87,8 +112,9 @@ text goes in the notes file, not in the chat.
 
 ## Rules
 - You may create and edit `.md` files (`notes/`, `CLAUDE.md`, `README.md`,
-  `spring-interview-prep.md`). Never create or edit project code in `shoplite/` —
-  show code in the chat so I can type it.
+  `spring-interview-prep.md`). Never create or edit project code in `shoplite/` or
+  `shoplite-ms/` (except the `shoplite-ms/` initial setup above, when I ask). Show code
+  in the chat so I can type it.
 - Exception: for complicated topics later (e.g. microservices, security setups), I may
   explicitly ask you to **create a sample project**. Only then, write it in a separate
   folder (e.g. `samples/<topic>/`), never inside `shoplite/`. I'll replicate it myself
@@ -100,6 +126,12 @@ text goes in the notes file, not in the chat.
   Rule of thumb: needs a sample = more than one running app, extra infrastructure
   (Kafka, Keycloak, Eureka, Config Server, Zipkin), or more than ~8 new files to see it
   work. Otherwise keep it as chat code in ShopLite.
+  For `shoplite-ms/` work, several running services, Eureka, Config Server, Gateway and
+  Zipkin are expected, so no sample is needed. Flag a sample only for infrastructure
+  outside that plan (e.g. Keycloak).
+- When a `shoplite-ms/` step needs a new module, show its full `pom.xml`, its main
+  class and its `application.yaml`, and add it to the parent `pom.xml` `<modules>`.
+  Steps say which IntelliJ run configuration to start and in which order.
 - When I say I'm done with a question (e.g. "done with Core 3"), tick it `[x]` in
   `spring-interview-prep.md` yourself. Don't tick anything I haven't said is done.
 - Don't quiz me or ask me questions back.
