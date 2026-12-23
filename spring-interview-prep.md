@@ -86,10 +86,10 @@ You don't need to do them separately — answering the questions in order covers
 - [ ] WireMock for an external "payment" API
 
 ### Phase 7 — Split into microservices (5–7 days) → Microservices + Cloud sections
-Built in a new project **`shoplite-ms/`** (multi-module Maven, own IntelliJ window, own `compose.yaml`).
+Built in a new project **`shoplite-ms/`** (multi-module Maven, same IntelliJ window as a second Maven project, own `compose.yaml`).
 The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps in this order:
 - [ ] Freeze the monolith: git tag `monolith-final`
-- [ ] Create `shoplite-ms/` parent pom; product-service (8081) + order-service (8082), each with its own database → MS 2, 3
+- [ ] Create `shoplite-ms/` parent pom; product-service (9001) + order-service (9002), each with its own database → MS 2, 3
 - [ ] order-service calls product-service with HTTP interface clients (@HttpExchange) → MS 4, Cloud 5
 - [ ] Move Resilience4j circuit breaker + retry + timeout with fallback onto that call → MS 10
 - [ ] Liveness/readiness probes on every service → MS 11

@@ -18,8 +18,8 @@ document, so it can change as we build.
 | Service | Port | Owns |
 |---|---|---|
 | **auth-service** | 9000 | issues JWTs, JWKS endpoint, login, refresh, logout |
-| **product-service** | 8081 | products, **stock**, reviews, currency conversion |
-| **order-service** | 8082 | orders, order items, notes, payment attempts, notifications |
+| **product-service** | 9001 | products, **stock**, reviews, currency conversion |
+| **order-service** | 9002 | orders, order items, notes, payment attempts, notifications |
 | **config-server** | 8888 | shared config from a folder in the repo |
 | **discovery-server** (Eureka) | 8761 | service registry |
 | **gateway** | 8080 | single entry point for clients |
@@ -36,6 +36,29 @@ Decisions:
 
 - One Postgres 18 container (port 5433, volume `shoplite-ms-pgdata`) with three databases,
   each with its own user: `auth_db`, `product_db`, `order_db`.
+- Connection details (host `localhost`, port `5433`; created by `docker/postgres/init.sql`):
+
+  | Purpose | Database | Username | Password |
+  |---|---|---|---|
+  | product-service | `product_db` | `product_user` | `product_pass` |
+  | auth-service | `auth_db` | `auth_user` | `auth_pass` |
+  | order-service | `order_db` | `order_user` | `order_pass` |
+  | Admin (all databases) | `postgres` | `postgres` | `postgres` |
+
+  - Each service user can connect only to its own database (`REVOKE CONNECT ... FROM PUBLIC`).
+  - In DBeaver, log in as `postgres` and tick **Show all databases** to browse all three.
+  - `init.sql` runs only on an empty volume. After changing it, run `docker compose down -v`.
+- Monolith database (separate container from `shoplite/compose.yaml`, host `localhost`,
+  port `5432`, volume `shoplite-pgdata`):
+
+  | Purpose | Database | Username | Password |
+  |---|---|---|---|
+  | ShopLite monolith (all tables) | `shoplite` | `shoplite` | `shoplite` |
+
+  - One database and one user own every table (products, orders, users, ...), which is
+    the "shared database" that the split removes.
+  - It's created from the `POSTGRES_DB/USER/PASSWORD` environment variables; there's no init script.
+  - Both containers can run at the same time, because they use different ports and volumes.
 - Monolith migrations divided between the services, each starting again at V1:
   - product-service: V1–V4, V9, V11 (products, reviews, stock, audit, version)
   - order-service: V5–V8, V10 (orders, notes, status/payment/shipping, feed index, payment attempts)
@@ -94,7 +117,8 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 
 ```
 shoplite-ms/
-├── pom.xml                 parent (Boot 4.1.2, Spring Cloud 2026.0.1 BOM, Java 25)
+├── pom.xml                 parent (Boot 4.2.1, Spring Cloud 2026.0.1 BOM, Java 25)
+│                           Cloud 2026.0.x is built on Boot 4.2; the monolith stays on 4.1.2
 ├── compose.yaml            postgres (+ zipkin later)
 ├── docker/postgres/init.sql   creates auth_db, product_db, order_db + users
 ├── secrets/jwt/            key pair (auth-service only needs the private key)

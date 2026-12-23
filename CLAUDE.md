@@ -11,7 +11,7 @@ We go through the questions one by one. I type all project code myself.
   any time to fit code to what I've actually typed (packages, class names, config).
   Never edit it.
 - Microservices project: `shoplite-ms/` (Maven multi-module build inside this repo,
-  opened in its own IntelliJ window, own `compose.yaml`). It's the split of ShopLite
+  linked as a second Maven project in the same IntelliJ window, own `compose.yaml`). It's the split of ShopLite
   built in Phase 7. Read it any time.
   - **Exception — initial setup is yours:** when I ask, you create the `shoplite-ms/`
     parent build and each service **one at a time**, moving the code I already typed in
@@ -21,8 +21,8 @@ We go through the questions one by one. I type all project code myself.
     in chat and I type it; never edit `shoplite-ms/` again unless I ask.
   - Architecture, ports, data ownership and build order live in `shoplite-ms-plan.md`
     (repo root). Follow it and update it when we change the plan.
-  - Modules and ports: `gateway` 8080, `auth-service` 9000, `product-service` 8081,
-    `order-service` 8082, `discovery-server` (Eureka) 8761, `config-server` 8888.
+  - Modules and ports: `gateway` 8080, `auth-service` 9000, `product-service` 9001,
+    `order-service` 9002, `discovery-server` (Eureka) 8761, `config-server` 8888.
     Add `inventory-service` only if I ask. Each service has its own database.
   - Base package per service: `com.shoplite.<service>` (e.g. `com.shoplite.product`).
 - Which project to target:
