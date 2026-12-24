@@ -607,3 +607,63 @@ public PaymentResult charge(PaymentRequest request) { ... }
 - A **read timeout** or a 5xx is different: product-service may have already **committed** the stock reservation before the answer got lost. Retrying then reserves the stock **twice**, so those failures go to the circuit breaker but are not retried.
 
 - To retry those safely too, make the call **idempotent**: the caller sends an **idempotency key** (for example the order ID), and the receiver returns the earlier result instead of reserving again (MS 8).
+
+## MS 13 — Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
+
+**Answer:**
+- A **distributed cache** like **Redis** keeps frequently read data in memory, outside the application, so every instance of a service shares the same cache. With a local in-memory cache, each instance would hold its own copy, and an update on one instance would leave the others **stale**.
+
+- The usual pattern is **cache-aside**: the app first looks in the cache, and on a **miss** it reads the database and stores the result. In Spring this is one annotation, **`@Cacheable`**, and Spring Boot auto-configures a Redis-backed `CacheManager` once `spring-boot-starter-data-redis` and `spring-boot-starter-cache` are on the classpath.
+
+- The hard part is **invalidation**: every write must **evict** the cached entry (`@CacheEvict`), and a **TTL** (time to live) limits how long a stale entry can survive if an eviction is ever missed. In ShopLite, product-service caches `GET /api/products/{id}` and evicts on update, restock, delete and stock reservation.
+
+**Key points:**
+- **`@EnableCaching`** turns on the caching proxy, and **`@Cacheable`** caches the method's return value under a key. A second call with the same key returns the cached value without running the method, so no SQL is executed.
+```java
+@Cacheable(cacheNames = "products", key = "#id")
+public ProductDetails getProductDetails(Long id) {
+    return ProductDetails.from(getProduct(id));
+}
+```
+
+- **Cache a DTO, not the JPA entity.** An entity carries lazy associations and Hibernate proxies, which break or leak data when serialized. A small **record** is safe, and storing it as **JSON** (instead of Java serialization) keeps it readable in `redis-cli` and works across versions.
+
+- **`@CacheEvict`** removes an entry when the data changes. When one call changes many products, like a stock reservation for a whole order, you can evict each id **programmatically** through the `Cache` API, or use `allEntries = true` for bulk updates where you don't know the ids.
+```java
+@CacheEvict(cacheNames = "products", key = "#id")
+public Product restock(Long id, int quantity) { ... }
+```
+
+- **Evict after commit.** If the cache is evicted before the database transaction commits, a concurrent reader can load the **old** row and put it back in the cache. Making the cache manager **transaction-aware** defers evictions until after the commit, and skips them if the transaction rolls back.
+
+- **TTL and key prefix** are set in configuration with `spring.cache.redis.time-to-live` and `key-prefix`. The TTL is the **safety net**: even if an eviction fails, the stale entry disappears after, say, 10 minutes.
+
+- **The cache must be optional.** A **`CacheErrorHandler`** (for example Spring's `LoggingCacheErrorHandler`) logs Redis errors and lets the call fall through to the database. So a Redis outage makes reads slower, but doesn't fail requests or mark the service DOWN.
+
+**Follow-ups:**
+
+### Q: What is the difference between cache-aside, write-through and write-behind?
+- In **cache-aside** (lazy loading), the application reads from the cache and loads from the database on a miss, and writes go to the database and evict the cache. It's the most common pattern, and it's what `@Cacheable` plus `@CacheEvict` gives you.
+
+- In **write-through**, every write updates the cache **and** the database at the same time, so the cache is always warm. In **write-behind**, the write goes to the cache first, and the database is updated later in the background, which is fast but can lose data if the cache crashes.
+
+---
+
+### Q: Why evict on update instead of updating the cache with @CachePut?
+- **Eviction is simpler and safer.** With `@CachePut`, two concurrent updates can write to the cache in the wrong order, leaving an older value there, while an eviction just forces the next reader to load the current row.
+
+- `@CachePut` makes sense when the method returns exactly what readers need and writes are rare. For data that changes often, like stock, evict and let the next read refill the cache.
+
+---
+
+### Q: What is a cache stampede, and how do you prevent it?
+- A **cache stampede** happens when a popular entry expires and many requests miss at the same moment, so they all hit the database together. With a hot product on a sale day, that can overload the database.
+
+- In Spring, **`@Cacheable(sync = true)`** lets only one thread per instance load the value while the others wait. Other options are adding a **random jitter** to TTLs so entries don't expire together, or **refreshing** hot entries before they expire.
+
+---
+
+### Q: What data should you not cache?
+- Don't cache data that must be **exactly current**, like the stock check inside the reservation itself, because a stale value could oversell. ShopLite caches the product page, but the reservation always locks and reads the real row from the database.
+
+- Also avoid caching **per-user or sensitive data** under shared keys, and large lists with many filter combinations, because the hit rate is low and invalidation becomes hard.

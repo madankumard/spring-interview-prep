@@ -31,6 +31,17 @@ spring:
     web:
       pageable:
         max-page-size: 100
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 500ms           # a slow/down Redis costs at most 500 ms per call, then the DB answers
+      connect-timeout: 500ms
+  cache:
+    cache-names: products
+    redis:
+      time-to-live: 10m        # safety net: a missed eviction is stale for at most 10 minutes
+      key-prefix: "product-service::"
+      cache-null-values: false
   mvc:
     apiversion:
       use:
@@ -64,6 +75,9 @@ management:
     health:
       show-details: when-authorized
       roles: ACTUATOR
+  health:
+    redis:
+      enabled: false   # the cache is optional: Redis down must not make product-service DOWN
   info:
     env:
       enabled: true

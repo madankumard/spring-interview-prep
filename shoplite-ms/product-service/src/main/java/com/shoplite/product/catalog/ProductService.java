@@ -5,6 +5,10 @@ import com.shoplite.product.pricing.ConvertedAmount;
 import com.shoplite.product.pricing.CurrencyConversionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.PredicateSpecification;
 import org.springframework.data.jpa.domain.Specification;
@@ -17,6 +21,7 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static com.shoplite.product.config.CacheConfig.PRODUCTS_CACHE;
 import static com.shoplite.product.catalog.ProductSpecifications.inStock;
 import static com.shoplite.product.catalog.ProductSpecifications.nameContains;
 import static com.shoplite.product.catalog.ProductSpecifications.priceAtLeast;
@@ -32,13 +37,16 @@ public class ProductService {
     private final ProductRepository productRepository;
     private final ProductStatsQuery productStatsQuery;
     private final CurrencyConversionService currencyConversionService;
+    private final Cache productsCache;
 
     public ProductService(ProductRepository productRepository,
                           ProductStatsQuery productStatsQuery,
-                          CurrencyConversionService currencyConversionService) {
+                          CurrencyConversionService currencyConversionService,
+                          CacheManager cacheManager) {
         this.productRepository = productRepository;
         this.productStatsQuery = productStatsQuery;
         this.currencyConversionService = currencyConversionService;
+        this.productsCache = Objects.requireNonNull(cacheManager.getCache(PRODUCTS_CACHE));
     }
 
     @LogExecutionTime(warnAboveMs = 300)
@@ -61,6 +69,13 @@ public class ProductService {
 
     public List<ProductLookup> lookupProducts(String name) {
         return productRepository.findTop10ByNameContainingIgnoreCaseOrderByName(name);
+    }
+
+    // cache-aside: Redis hit -> no SQL; miss -> load from the DB and store for spring.cache.redis.time-to-live
+    @Cacheable(cacheNames = PRODUCTS_CACHE, key = "#id")
+    public ProductDetails getProductDetails(Long id) {
+        log.info("Cache miss: loading product {} from the database", id);
+        return ProductDetails.from(getProduct(id));
     }
 
     public Product getProduct(Long id) {
@@ -86,6 +101,7 @@ public class ProductService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = PRODUCTS_CACHE, key = "#id")
     public Optional<Product> replaceProduct(Long id, UpdateProductRequest request) {
         return productRepository.findById(id)
                 .map(product -> {
@@ -116,11 +132,14 @@ public class ProductService {
             product.reserveStock(quantity);
             reserved.add(ReservedProduct.from(product));
         });
+        // several products per call, so evict them one by one (deferred until commit: the cache is transaction-aware)
+        quantityByProduct.keySet().forEach(productsCache::evict);
         log.info("Reserved stock {}", quantityByProduct);
         return reserved;
     }
 
     @Transactional
+    @CacheEvict(cacheNames = PRODUCTS_CACHE, key = "#id")
     public Product restock(Long id, int quantity) {
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new ProductNotFoundException(id));
@@ -130,6 +149,7 @@ public class ProductService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = PRODUCTS_CACHE, key = "#id")
     public Optional<Product> patchProduct(Long id, PatchProductRequest request) {
         return productRepository.findById(id)
                 .map(product -> {
@@ -157,6 +177,7 @@ public class ProductService {
             product.changePrice(change.price());
         }
 
+        ids.forEach(productsCache::evict);
         productRepository.flush();
         ProductCatalogStats stats = productStatsQuery.catalogStats();
         log.info("Repriced {} products, catalog average price now {}", productsById.size(), stats.averagePrice());
@@ -167,6 +188,7 @@ public class ProductService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = PRODUCTS_CACHE, allEntries = true)   // bulk UPDATE: we don't know which ids changed
     public PriceAdjustmentResponse adjustPrice(PriceAdjustmentRequest request) {
         BigDecimal factor = BigDecimal.ONE.add(request.percent().movePointLeft(2));
         int updated = productRepository.adjustPrices(request.nameContains(), factor);
@@ -177,6 +199,7 @@ public class ProductService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = PRODUCTS_CACHE, key = "#id")
     public void deleteProduct(Long id) {
         if (!productRepository.existsById(id)) {
             throw new ProductNotFoundException(id);

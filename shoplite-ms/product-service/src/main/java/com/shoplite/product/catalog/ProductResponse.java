@@ -8,4 +8,9 @@ public record ProductResponse(Long id, String name, BigDecimal price, int stockQ
         return new ProductResponse(product.getId(), product.getName(), product.getPrice(),
                 product.getStockQuantity(), product.getVersion());
     }
+
+    static ProductResponse from(ProductDetails product) {
+        return new ProductResponse(product.id(), product.name(), product.price(),
+                product.stockQuantity(), product.version());
+    }
 }

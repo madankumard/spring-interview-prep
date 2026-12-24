@@ -92,6 +92,9 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   `productService`. 404/409 are business answers and don't count as failures. Retry happens
   only on connection failures, because `POST /reservations` is not idempotent (a retried read
   timeout could reserve twice). An open circuit returns 503 with `Retry-After`; there is no fake fallback.
+- **Caching (M4b):** product-service caches `GET /api/products/{id}` in Redis (`ProductDetails` record as
+  JSON, TTL 10m). Every write evicts after commit (transaction-aware cache), and Redis errors fall
+  through to the database. The reservation itself always reads the locked DB row, never the cache.
 - **Known gap until M10:** a declined payment rolls back the order locally, but the stock
   reserved in product-service stays reserved.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway

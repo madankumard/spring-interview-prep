@@ -60,12 +60,12 @@ public class ProductController {
 
     @GetMapping(path = "/{id}", version = "1")
     public ProductResponse get(@PathVariable Long id) {
-        return ProductResponse.from(productService.getProduct(id));
+        return ProductResponse.from(productService.getProductDetails(id));
     }
 
     @GetMapping(path = "/{id}", version = "2")
     public ProductResponseV2 getV2(@PathVariable Long id) {
-        return ProductResponseV2.from(productService.getProduct(id));
+        return ProductResponseV2.from(productService.getProductDetails(id));
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)

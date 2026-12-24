@@ -19,4 +19,10 @@ public record ProductResponseV2(Long id, String name, Money price, Audit audit) 
                 new Audit(product.getCreatedAt(), product.getCreatedBy(),
                         product.getUpdatedAt(), product.getUpdatedBy()));
     }
+
+    public static ProductResponseV2 from(ProductDetails product) {
+        return new ProductResponseV2(product.id(), product.name(),
+                new Money(product.price(), CURRENCY),
+                new Audit(product.createdAt(), product.createdBy(), product.updatedAt(), product.updatedBy()));
+    }
 }
