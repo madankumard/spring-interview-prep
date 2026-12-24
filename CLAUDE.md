@@ -26,7 +26,7 @@ We go through the questions one by one. I type all project code myself.
     Add `inventory-service` only if I ask. Each service has its own database.
   - Base package per service: `com.shoplite.<service>` (e.g. `com.shoplite.product`).
 - Which project to target:
-  - Phase 7 items, MS 11–12 and all Cloud questions → code goes into `shoplite-ms/`.
+  - Phase 7 items, MS 11–13 and all Cloud questions → code goes into `shoplite-ms/`.
   - MS questions that need several services (Saga MS 5–6, Outbox MS 7, idempotent
     consumer MS 8) get a **coding revisit** in `shoplite-ms/` once the services exist.
     I'll ask as `MS N code`. The notes for them already exist, so only add to the notes

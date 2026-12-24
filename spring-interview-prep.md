@@ -10,7 +10,7 @@
 
 **Question IDs:** `Core`, `Boot`, `REST`, `JPA`, `AOP`, `Security`, `MS` (Microservices), `Cloud`, `Test` + number.
 
-**Suggested order:** Core → Boot → REST → JPA → AOP → Security → Test → MS 1–10 → Phase 7 split (MS 11, Cloud 1–4, MS 12, Cloud 5–7, Test 11).
+**Suggested order:** Core → Boot → REST → JPA → AOP → Security → Test → MS 1–10 → Phase 7 split (MS 13, MS 11, Cloud 1–4, MS 12, Cloud 5–7, Test 11).
 This follows the project phases in Part 1, so the code builds up naturally.
 
 ⭐ = high priority (do these first if short on time).
@@ -92,6 +92,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 - [ ] Create `shoplite-ms/` parent pom; product-service (9001) + order-service (9002), each with its own database → MS 2, 3
 - [ ] order-service calls product-service with HTTP interface clients (@HttpExchange) → MS 4, Cloud 5
 - [ ] Move Resilience4j circuit breaker + retry + timeout with fallback onto that call → MS 10
+- [ ] Redis cache for product lookups in product-service (@Cacheable, TTL, eviction on update) → MS 13
 - [ ] Liveness/readiness probes on every service → MS 11
 - [ ] Config Server (8888) for shared config → Cloud 2
 - [ ] Eureka discovery-server (8761) + Spring Cloud LoadBalancer → Cloud 3
@@ -317,6 +318,9 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 **Operations**
 - [ ] **11.** Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
 - [ ] **12.** Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14) — do after Cloud 4 (needs the gateway)
+
+**Performance**
+- [ ] **13.** Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
 
 ---
 

@@ -598,3 +598,12 @@ public PaymentResult charge(PaymentRequest request) { ... }
 - Usually **not**. If ShopLite reports DOWN just because the exchange-rate API is down, Kubernetes or the load balancer stops sending traffic to ShopLite, or restarts it, even though everything else in ShopLite works fine.
 
 - So keep circuit breaker state on a **dashboard or alert**, through Actuator metrics like `resilience4j.circuitbreaker.state`, and keep it out of the liveness and readiness checks. If you do add the breaker to `/actuator/health`, set **`allow-health-indicator-to-fail: false`**.
+
+---
+
+### Q: Is it safe to retry a POST call from one service to another?
+- Only when the request **never reached** the other service. If the connection was refused or the connect timed out, nothing happened on the other side, so a retry is safe. In ShopLite, order-service retries `POST /reservations` only on **connection failures**.
+
+- A **read timeout** or a 5xx is different: product-service may have already **committed** the stock reservation before the answer got lost. Retrying then reserves the stock **twice**, so those failures go to the circuit breaker but are not retried.
+
+- To retry those safely too, make the call **idempotent**: the caller sends an **idempotency key** (for example the order ID), and the receiver returns the earlier result instead of reserving again (MS 8).

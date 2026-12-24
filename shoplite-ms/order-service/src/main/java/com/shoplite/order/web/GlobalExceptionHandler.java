@@ -6,6 +6,7 @@ import com.shoplite.order.payment.PaymentDeclinedException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.*;
 import org.springframework.security.access.AccessDeniedException;
@@ -17,6 +18,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -24,6 +26,15 @@ import java.util.Map;
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    // how long the productService circuit stays open: a client retrying sooner would be rejected again
+    private final Duration catalogRetryAfter;
+
+    public GlobalExceptionHandler(
+            @Value("${resilience4j.circuitbreaker.instances.productService.wait-duration-in-open-state}")
+            Duration catalogRetryAfter) {
+        this.catalogRetryAfter = catalogRetryAfter;
+    }
 
     @ExceptionHandler(ProductReservationRejectedException.class)
     public ResponseEntity<ProblemDetail> handleReservationRejected(ProductReservationRejectedException ex) {
@@ -33,12 +44,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     @ExceptionHandler(ProductCatalogUnavailableException.class)
-    public ProblemDetail handleCatalogUnavailable(ProductCatalogUnavailableException ex) {
+    public ResponseEntity<ProblemDetail> handleCatalogUnavailable(ProductCatalogUnavailableException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
                 "Orders cannot be placed right now because the product catalog is unavailable. Please try again later.");
         problem.setType(URI.create("https://api.shoplite.com/problems/catalog-unavailable"));
         problem.setTitle("Service unavailable");
-        return problem;
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(catalogRetryAfter.toSeconds()))
+                .body(problem);
     }
 
     @ExceptionHandler(PaymentDeclinedException.class)

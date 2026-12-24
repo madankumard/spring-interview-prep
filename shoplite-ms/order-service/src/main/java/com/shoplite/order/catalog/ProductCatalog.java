@@ -1,5 +1,8 @@
 package com.shoplite.order.catalog;
 
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ProblemDetail;
@@ -15,12 +18,16 @@ public class ProductCatalog {
 
     private static final Logger log = LoggerFactory.getLogger(ProductCatalog.class);
 
+    private static final String PRODUCT_SERVICE = "productService";
+
     private final ProductCatalogClient client;
 
     public ProductCatalog(ProductCatalogClient client) {
         this.client = client;
     }
 
+    @Retry(name = PRODUCT_SERVICE)
+    @CircuitBreaker(name = PRODUCT_SERVICE, fallbackMethod = "reserveWhenCircuitOpen")
     public List<ReservedProduct> reserve(List<StockReservationRequest.Line> lines) {
         try {
             List<ReservedProduct> reserved = client.reserve(new StockReservationRequest(lines));
@@ -34,5 +41,13 @@ public class ProductCatalog {
             log.warn("Stock reservation in product-service failed: {}", ex.getMessage());
             throw new ProductCatalogUnavailableException(ex);
         }
+    }
+
+    // Called only for an open circuit; every other exception propagates unchanged.
+    // No fake data: "pretend it's reserved" would oversell, so the order fails fast with 503.
+    private List<ReservedProduct> reserveWhenCircuitOpen(List<StockReservationRequest.Line> lines,
+                                                         CallNotPermittedException ex) {
+        log.warn("Circuit '{}' is open: not calling product-service", PRODUCT_SERVICE);
+        throw new ProductCatalogUnavailableException("Product catalog circuit is open", ex);
     }
 }

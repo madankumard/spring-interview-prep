@@ -24,6 +24,7 @@ document, so it can change as we build.
 | **discovery-server** (Eureka) | 8761 | service registry |
 | **gateway** | 8080 | single entry point for clients |
 | Postgres | 5433 | one container, three databases |
+| Redis | 6379 | product cache (M4b) |
 | Zipkin | 9411 | tracing UI |
 
 Decisions:
@@ -87,6 +88,10 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 - **Stock reservation (M3):** `POST /api/products/reservations` reserves all lines of one order
   in one product-service transaction and returns the name + price snapshot. order-service
   relays the caller's JWT, and the endpoint requires `order:create`.
+- **Resilience (M4):** order-service wraps the reservation call in circuit breaker + retry
+  `productService`. 404/409 are business answers and don't count as failures. Retry happens
+  only on connection failures, because `POST /reservations` is not idempotent (a retried read
+  timeout could reserve twice). An open circuit returns 503 with `Retry-After`; there is no fake fallback.
 - **Known gap until M10:** a declined payment rolls back the order locally, but the stock
   reserved in product-service stays reserved.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
@@ -107,6 +112,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 | M2 | **auth-service** issuing tokens; product-service validates them via JWKS | — |
 | M3 | **order-service** calling product-service over REST, with the product snapshot | MS 4, Cloud 5 |
 | M4 | Resilience4j on order → product | MS 10 |
+| M4b | Redis cache for product lookups in product-service (TTL, eviction on update) | MS 13 |
 | M5 | Liveness and readiness probes on every service | MS 11 |
 | M6 | config-server | Cloud 2 |
 | M7 | discovery-server; order-service finds product-service by name | Cloud 3 |
@@ -126,7 +132,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 shoplite-ms/
 ├── pom.xml                 parent (Boot 4.2.1, Spring Cloud 2026.0.1 BOM, Java 25)
 │                           Cloud 2026.0.x is built on Boot 4.2; the monolith stays on 4.1.2
-├── compose.yaml            postgres (+ zipkin later)
+├── compose.yaml            postgres (+ redis M4b, zipkin later)
 ├── docker/postgres/init.sql   creates auth_db, product_db, order_db + users
 ├── secrets/jwt/            key pair (auth-service only needs the private key)
 ├── auth-service/

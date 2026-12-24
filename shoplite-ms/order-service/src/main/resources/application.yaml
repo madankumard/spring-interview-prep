@@ -53,11 +53,14 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,loggers,prometheus
+        include: health,info,metrics,loggers,prometheus,circuitbreakers,retries
   endpoint:
     health:
       show-details: when-authorized
       roles: ACTUATOR
+  health:
+    circuitbreakers:
+      enabled: true
   info:
     env:
       enabled: true
@@ -68,6 +71,34 @@ info:
   app:
     name: order-service
     version: 0.0.1
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      productService:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 20s
+        automatic-transition-from-open-to-half-open-enabled: true
+        permitted-number-of-calls-in-half-open-state: 2
+        register-health-indicator: true
+        allow-health-indicator-to-fail: false   # an open circuit must not take order-service out of rotation
+        record-exceptions:
+          - com.shoplite.order.catalog.ProductCatalogUnavailableException
+        ignore-exceptions:
+          # 404 unknown product / 409 out of stock: product-service is healthy, it just said no
+          - com.shoplite.order.catalog.ProductReservationRejectedException
+  retry:
+    instances:
+      productService:
+        max-attempts: 3
+        wait-duration: 300ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        # POST /reservations is not idempotent: retry only when the request never reached product-service
+        retry-exception-predicate: com.shoplite.order.catalog.ConnectFailurePredicate
 
 logging:
   level:
