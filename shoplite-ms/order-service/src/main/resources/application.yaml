@@ -1,9 +1,12 @@
 server:
   port: 9002
+  shutdown: graceful            # default since Boot 3.4; explicit so it's visible
 
 spring:
   application:
     name: order-service
+  lifecycle:
+    timeout-per-shutdown-phase: 20s   # in-flight requests get up to 20 s to finish on stop
   datasource:
     url: jdbc:postgresql://localhost:5433/order_db?reWriteBatchedInserts=true&ApplicationName=order-service
     username: order_user
@@ -58,6 +61,13 @@ management:
     health:
       show-details: when-authorized
       roles: ACTUATOR
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState          # never external systems
+        readiness:
+          include: readinessState,db      # NOT product-service / circuitBreakers / paymentGateway: no cascading
   health:
     circuitbreakers:
       enabled: true

@@ -316,11 +316,11 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 - [x] ⭐ **10.** Circuit breaker, retry, timeout, bulkhead, rate limiter — with Resilience4j (circuit breaker states, fallbacks)
 
 **Operations**
-- [ ] **11.** Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
+- [x] **11.** Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
 - [ ] **12.** Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14) — do after Cloud 4 (needs the gateway)
 
 **Performance**
-- [ ] **13.** Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
+- [x] **13.** Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
 
 ---
 

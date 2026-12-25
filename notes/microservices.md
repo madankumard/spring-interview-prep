@@ -608,6 +608,81 @@ public PaymentResult charge(PaymentRequest request) { ... }
 
 - To retry those safely too, make the call **idempotent**: the caller sends an **idempotency key** (for example the order ID), and the receiver returns the earlier result instead of reserving again (MS 8).
 
+## MS 11 — Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
+
+**Answer:**
+- A platform like **Kubernetes** asks every instance two different questions. The **liveness** probe asks "is this process still working, or is it stuck?", and if it fails, the instance is **restarted**. The **readiness** probe asks "can this instance take requests right now?", and if it fails, the instance is only **taken out of the load balancer** until it recovers.
+
+- Spring Boot Actuator exposes both as health groups, **`/actuator/health/liveness`** and **`/actuator/health/readiness`**, backed by the app's **availability state**. They return **200** when UP and **503** when DOWN, which is exactly what a probe checks.
+
+- For containers, you either write a **Dockerfile** (multi-stage build, small JRE base image, layered jar, non-root user) or let **Cloud Native Buildpacks** build the image with `mvnw spring-boot:build-image`, without any Dockerfile (Boot 13). In ShopLite, every service gets these probes, and the containers come in M11.
+
+**Key points:**
+- **Availability states:** Boot tracks **`LivenessState`** (`CORRECT` or `BROKEN`) and **`ReadinessState`** (`ACCEPTING_TRAFFIC` or `REFUSING_TRAFFIC`). Readiness switches to accepting traffic only after the app has fully started, including `CommandLineRunner`s, so no request arrives while the app is still warming up.
+
+- **Liveness must not check external systems.** If the database is down and liveness includes it, Kubernetes **restarts every instance** at once, which doesn't fix the database and turns a database outage into a full outage. Liveness should fail only when restarting the process itself would help.
+
+- **Readiness may include what the service truly needs.** In ShopLite, each service's readiness includes its own **database**, but **not** Redis (the cache is optional) and **not** other services. If order-service went unready whenever product-service was down, one failure would cascade through the whole system.
+```yaml
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db
+```
+
+- **Graceful shutdown:** when Kubernetes stops a pod, Boot switches readiness to **`REFUSING_TRAFFIC`**, stops taking new requests, and lets in-flight requests finish within `spring.lifecycle.timeout-per-shutdown-phase`. `server.shutdown: graceful` has been the default since Boot 3.4.
+
+- **The app can change its own state** by publishing an event, for example to refuse traffic during a maintenance task, or to report itself broken when it detects an unrecoverable error.
+```java
+AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC);
+```
+
+- **Kubernetes wiring:** the deployment points its probes at these paths. A **startup probe** gives a slow-starting app time to boot before liveness checks begin, so it isn't killed during startup.
+```yaml
+livenessProbe:
+  httpGet: { path: /actuator/health/liveness, port: 9001 }
+readinessProbe:
+  httpGet: { path: /actuator/health/readiness, port: 9001 }
+startupProbe:
+  httpGet: { path: /actuator/health/liveness, port: 9001 }
+  failureThreshold: 30
+  periodSeconds: 2
+```
+
+**Follow-ups:**
+
+### Q: What is the difference between liveness, readiness and startup probes?
+- **Liveness** failing means "restart me", **readiness** failing means "don't send me traffic for now", and the **startup** probe only runs during startup and holds back the other two until it succeeds.
+
+- A typical mistake is a short liveness timeout on an app that takes 40 seconds to start, so Kubernetes kills it before it ever comes up. The startup probe exists to fix exactly that.
+
+---
+
+### Q: Why shouldn't readiness include downstream services?
+- If order-service reported unready whenever product-service was down, Kubernetes would pull **every** order-service instance out of the load balancer. Clients would get connection errors instead of the clear **503** that the circuit breaker already returns, and the failure would spread up the call chain.
+
+- Downstream failures belong to **circuit breakers, timeouts and fallbacks** (MS 10). Readiness is about this instance's own ability to serve.
+
+---
+
+### Q: What happens to in-flight requests when a pod is stopped?
+- Kubernetes sends **SIGTERM**. With graceful shutdown, Boot flips readiness to refusing traffic, stops accepting new connections, and waits for running requests to finish, up to the shutdown timeout.
+
+- Because Kubernetes removes the pod from its Service endpoints **asynchronously**, a few new requests can still arrive right after SIGTERM. Teams often add a short **`preStop` sleep** (a few seconds) so the load balancer stops sending traffic before the app begins shutting down.
+
+---
+
+### Q: Dockerfile or Buildpacks for a Spring Boot service?
+- **Buildpacks** need no Dockerfile, give secure and well-tuned defaults (JVM memory settings, non-root user, layered image), and make patching the base image easy across many services. They're a good default when you have no special needs.
+
+- A **Dockerfile** gives full control: a specific base image, extra OS packages or agents, or company build rules. Either way, use a **layered jar** so dependency layers are cached and only the small application layer changes on each build.
+
 ## MS 13 — Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
 
 **Answer:**
