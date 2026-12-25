@@ -20,7 +20,7 @@ document, so it can change as we build.
 | **auth-service** | 9000 | issues JWTs, JWKS endpoint, login, refresh, logout |
 | **product-service** | 9001 | products, **stock**, reviews, currency conversion |
 | **order-service** | 9002 | orders, order items, notes, payment attempts, notifications |
-| **config-server** | 8888 | shared config from a folder in the repo |
+| **config-server** | 8888 | serves `config-repo/` (native backend, HTTP Basic `config-client`) |
 | **discovery-server** (Eureka) | 8761 | service registry |
 | **gateway** | 8080 | single entry point for clients |
 | Postgres | 5433 | one container, three databases |
@@ -95,6 +95,12 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 - **Caching (M4b):** product-service caches `GET /api/products/{id}` in Redis (`ProductDetails` record as
   JSON, TTL 10m). Every write evicts after commit (transaction-aware cache), and Redis errors fall
   through to the database. The reservation itself always reads the locked DB row, never the cache.
+- **Config (M6):** config-server uses the **native** backend (`file:../config-repo/`), not Git, so
+  edits show up without a commit and it never touches the working repo. `config-repo/application.yaml`
+  holds what every service shares (probes, graceful shutdown, JPA defaults, log pattern);
+  `<service>.yaml` holds the rest. Each service keeps only port, name and `spring.config.import`
+  locally, and fails to start without config-server. No Spring Cloud Bus (no broker): refresh per
+  instance with `POST /actuator/refresh` (ops token).
 - **Known gap until M10:** a declined payment rolls back the order locally, but the stock
   reserved in product-service stays reserved.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway

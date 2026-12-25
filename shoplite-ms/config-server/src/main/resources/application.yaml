@@ -1,0 +1,27 @@
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    active: native                              # serve a folder; production would use a Git repo
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: file:../config-repo/   # relative to the module dir (IntelliJ working dir)
+  security:
+    user:
+      name: config-client
+      password: config-pass
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true

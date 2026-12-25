@@ -72,3 +72,73 @@ RestClient.Builder restClientBuilder() {
 
 ### Q: What replaced Feign?
 - **Spring Cloud OpenFeign** still exists, but it is now **feature-complete** and in maintenance mode. For new code, Spring recommends the **HTTP interface clients** (`@HttpExchange`) that are built into Spring Framework itself, which ShopLite uses for order → product (Cloud 5).
+
+## Cloud 2 — Config Server, @RefreshScope, Spring Cloud Bus; externalized config and 12-factor app
+
+**Answer:**
+- **Externalized config** means the settings that change between environments (URLs, passwords, limits, log levels) live **outside the jar**, so the **same artifact** runs in dev, test and prod. This is factor III of the **12-factor app**: "store config in the environment", never in code.
+
+- **Spring Cloud Config Server** is a small app that keeps the configuration of **all services in one place**, usually a **Git repository**, and serves it over HTTP. Each service asks for it at startup with **`spring.config.import: configserver:...`**, using its **`spring.application.name`** to get its own file. In ShopLite, `config-server` (8888) serves `config-repo/`, and the services keep only their port, name and the import locally.
+
+- **`@RefreshScope`** lets a bean pick up changed config **without a restart**: after `POST /actuator/refresh`, the bean is recreated with the new values on its next use. **Spring Cloud Bus** spreads that refresh to **every instance** through a message broker (RabbitMQ or Kafka), so you don't have to call each instance yourself.
+
+**Key points:**
+- **Which files a service gets:** Config Server merges **`application.yaml`** (shared by every service), **`{application}.yaml`** (one service) and **`{application}-{profile}.yaml`** (one service in one profile). The more specific file wins. In ShopLite, the probe groups and graceful shutdown live once in the shared file, and `order-service.yaml` holds order-service's datasource and Resilience4j.
+```text
+GET /order-service/default  ->  order-service.yaml  +  application.yaml
+GET /order-service/prod     ->  order-service-prod.yaml  +  order-service.yaml  +  application.yaml
+```
+
+- **The client side:** the service adds `spring-cloud-starter-config` and imports the server. Without the **`optional:`** prefix, the service **refuses to start** when Config Server can't be reached (`ConfigClientFailFastException`), which is safer than starting with missing settings. The old **`bootstrap.yml`** approach is gone: `spring.config.import` replaced it.
+```yaml
+spring:
+  application:
+    name: order-service
+  config:
+    import: "configserver:http://localhost:8888"
+```
+
+- **Backends:** **Git** is the normal production choice, because every config change gets a **commit, a review and a rollback**, and the **label** in the URL picks a branch or tag. The **native** profile serves a plain folder, which is handy for local development (ShopLite uses it). **Vault** is the usual backend for secrets.
+
+- **`@RefreshScope` in action:** the bean is created lazily behind a proxy. On refresh, Spring **throws the bean away**, and the next call builds a new one with the new values. In ShopLite, `FakePaymentGateway` reads its decline limit this way, so lowering the limit in `config-repo/` and calling refresh changes it for the next order.
+```java
+@Service
+@RefreshScope
+public class FakePaymentGateway implements PaymentGateway {
+    public FakePaymentGateway(@Value("${shoplite.payment.sandbox.decline-above}") BigDecimal declineAbove) { ... }
+}
+```
+
+- **What refresh does:** `POST /actuator/refresh` reloads the config, answers with the **list of keys that changed**, rebuilds `@RefreshScope` beans, rebinds **mutable (setter-based) `@ConfigurationProperties`** beans and applies new **`logging.level.*`** values. It refreshes **only the instance you call**. **Spring Cloud Bus** fixes that: one `POST /actuator/busrefresh` puts a message on the broker, and every instance refreshes itself.
+
+- **Secrets don't belong in Git as plain text.** Config Server can store **encrypted values** (`{cipher}...`) that it decrypts before serving, or read them from **Vault**. On Kubernetes, passwords usually come from **Secrets** as environment variables, which also override anything from Config Server.
+
+**Follow-ups:**
+
+### Q: What happens if Config Server goes down?
+- **Running services keep working** with the config they already loaded. A refresh during the outage simply changes nothing.
+
+- **New instances can't start**, because they can't fetch their config, and that's on purpose when the import isn't `optional:`. So in production you run **at least two** Config Server instances behind a load balancer, and clients can be configured to **retry** at startup.
+
+---
+
+### Q: What can't @RefreshScope change at runtime?
+- Anything that was **used once at startup** keeps its old value, for example `server.port`, the size of an already created connection pool, or the security filter chain. Those changes still need a **restart**.
+
+- It also only affects beans that are in refresh scope or are **mutable** `@ConfigurationProperties` classes with setters. A plain `@Value` field in a normal singleton keeps the value it got at startup.
+
+- **Records are not refreshed.** A `@ConfigurationProperties` **record** is bound once through its constructor, so refresh reports the key as changed but the record keeps the old value. You can't fix that with `@RefreshScope` either: a record is `final`, so Spring can't create the proxy subclass, and the app fails at startup.
+
+---
+
+### Q: Do the local application.yaml values or the Config Server values win?
+- By default, **Config Server wins**: its property sources come before the service's own `application.yaml`. That's on purpose, so operations can change a value centrally without rebuilding the service.
+
+- **Environment variables** and command-line arguments still win over both, which is how a single instance can be overridden in an emergency.
+
+---
+
+### Q: Do you still need Config Server on Kubernetes?
+- Often not. Kubernetes **ConfigMaps** and **Secrets** give each pod its config as files or environment variables, and Spring Boot reads them without any Spring Cloud dependency (Cloud 7).
+
+- Config Server is still useful when you want **Git history** for config, **one place for many environments**, or the same setup outside Kubernetes.

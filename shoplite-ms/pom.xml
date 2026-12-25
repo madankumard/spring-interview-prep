@@ -18,10 +18,11 @@
     <description>ShopLite split into microservices</description>
 
     <modules>
+        <module>config-server</module>
         <module>product-service</module>
         <module>auth-service</module>
         <module>order-service</module>
-        <!-- next: config-server (M6), discovery-server (M7), gateway (M8) -->
+        <!-- next: discovery-server (M7), gateway (M8) -->
     </modules>
 
     <properties>

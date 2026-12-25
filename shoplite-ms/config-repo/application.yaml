@@ -1,0 +1,34 @@
+# Shared by every service; config-repo/<spring.application.name>.yaml adds and overrides per service
+
+server:
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+management:
+  endpoint:
+    health:
+      show-details: when-authorized
+      roles: ACTUATOR
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState          # never external systems: a DB outage must not restart every instance
+        readiness:
+          include: readinessState,db      # own DB only: no Redis, no other services
+  info:
+    env:
+      enabled: true
+    java:
+      enabled: true
+
+logging:
+  pattern:
+    level: "%5p [rid=%X{requestId:-}]"

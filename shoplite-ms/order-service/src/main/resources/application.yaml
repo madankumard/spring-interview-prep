@@ -1,119 +1,12 @@
 server:
   port: 9002
-  shutdown: graceful            # default since Boot 3.4; explicit so it's visible
 
 spring:
   application:
-    name: order-service
-  lifecycle:
-    timeout-per-shutdown-phase: 20s   # in-flight requests get up to 20 s to finish on stop
-  datasource:
-    url: jdbc:postgresql://localhost:5433/order_db?reWriteBatchedInserts=true&ApplicationName=order-service
-    username: order_user
-    password: order_pass
-    hikari:
-      pool-name: order-pool
-      maximum-pool-size: 10
-      minimum-idle: 10
-      connection-timeout: 5000
-      max-lifetime: 1800000
-      keepalive-time: 300000
-      leak-detection-threshold: 20000
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    open-in-view: false
-    properties:
-      hibernate:
-        jdbc:
-          batch_size: 50
-        order_inserts: true
-        order_updates: true
-        default_batch_fetch_size: 50
-  data:
-    web:
-      pageable:
-        max-page-size: 100
-  http:
-    serviceclient:
-      product-service:
-        # hard-coded host:port on purpose until M7 (Eureka): feel the pain before service discovery fixes it
-        base-url: http://localhost:9001
-        connect-timeout: 2s
-        read-timeout: 3s
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          jwk-set-uri: http://localhost:9000/.well-known/jwks.json
-          issuer-uri: http://localhost:9000
-          audiences:
-            - shoplite-api
-          authorities-claim-name: authorities
-          authority-prefix: ""   # claim already holds ROLE_USER, order:create, ...
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,loggers,prometheus,circuitbreakers,retries
-  endpoint:
-    health:
-      show-details: when-authorized
-      roles: ACTUATOR
-      probes:
-        enabled: true
-      group:
-        liveness:
-          include: livenessState          # never external systems
-        readiness:
-          include: readinessState,db      # NOT product-service / circuitBreakers / paymentGateway: no cascading
-  health:
-    circuitbreakers:
-      enabled: true
-  info:
-    env:
-      enabled: true
-    java:
-      enabled: true
-
-info:
-  app:
-    name: order-service
-    version: 0.0.1
-
-resilience4j:
-  circuitbreaker:
-    instances:
-      productService:
-        sliding-window-type: COUNT_BASED
-        sliding-window-size: 10
-        minimum-number-of-calls: 5
-        failure-rate-threshold: 50
-        wait-duration-in-open-state: 20s
-        automatic-transition-from-open-to-half-open-enabled: true
-        permitted-number-of-calls-in-half-open-state: 2
-        register-health-indicator: true
-        allow-health-indicator-to-fail: false   # an open circuit must not take order-service out of rotation
-        record-exceptions:
-          - com.shoplite.order.catalog.ProductCatalogUnavailableException
-        ignore-exceptions:
-          # 404 unknown product / 409 out of stock: product-service is healthy, it just said no
-          - com.shoplite.order.catalog.ProductReservationRejectedException
-  retry:
-    instances:
-      productService:
-        max-attempts: 3
-        wait-duration: 300ms
-        enable-exponential-backoff: true
-        exponential-backoff-multiplier: 2
-        # POST /reservations is not idempotent: retry only when the request never reached product-service
-        retry-exception-predicate: com.shoplite.order.catalog.ConnectFailurePredicate
-
-logging:
-  level:
-    com.shoplite.order: INFO
-    org.hibernate.SQL: DEBUG
-    org.springframework.web.client.RestClient: DEBUG
-  pattern:
-    level: "%5p [rid=%X{requestId:-}]"
+    name: order-service     # config-server serves config-repo/order-service.yaml + application.yaml
+  config:
+    import: "configserver:http://localhost:8888"   # no "optional:": refuse to start without our config
+  cloud:
+    config:
+      username: config-client
+      password: config-pass

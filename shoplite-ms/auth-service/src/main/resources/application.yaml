@@ -1,77 +1,12 @@
 server:
   port: 9000
-  shutdown: graceful            # default since Boot 3.4; explicit so it's visible
 
 spring:
   application:
-    name: auth-service
-  lifecycle:
-    timeout-per-shutdown-phase: 20s   # in-flight requests get up to 20 s to finish on stop
-  datasource:
-    url: jdbc:postgresql://localhost:5433/auth_db?ApplicationName=auth-service
-    username: auth_user
-    password: auth_pass
-    hikari:
-      pool-name: auth-pool
-      maximum-pool-size: 10
-      minimum-idle: 5
-      connection-timeout: 5000
-      max-lifetime: 1800000
-      keepalive-time: 300000
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    open-in-view: false
-
-shoplite:
-  security:
-    jwt:
-      issuer: http://localhost:9000
-      audience: shoplite-api
-      access-token-ttl: 15m
-      refresh-token-ttl: 7d
-      key-id: shoplite-2026-12
-      private-key: file:../secrets/jwt/private.pem   # only auth-service has the private key
-      public-key: file:../secrets/jwt/public.pem     # published at /.well-known/jwks.json
-    login-protection:
-      max-failed-attempts: 5
-      lock-duration: 15m
-    rate-limit:
-      login:
-        capacity: 10
-        period: 1m
-        max-tracked-clients: 100000
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,loggers,prometheus
-  endpoint:
-    health:
-      show-details: when-authorized
-      roles: ACTUATOR
-      probes:
-        enabled: true
-      group:
-        liveness:
-          include: livenessState          # never external systems
-        readiness:
-          include: readinessState,db      # can't issue tokens without the users table
-  info:
-    env:
-      enabled: true
-    java:
-      enabled: true
-
-info:
-  app:
-    name: auth-service
-    version: 0.0.1
-
-logging:
-  level:
-    com.shoplite.auth: DEBUG
-    org.springframework.security.authentication: DEBUG
-  pattern:
-    level: "%5p [rid=%X{requestId:-}]"
+    name: auth-service        # config-server serves config-repo/auth-service.yaml + application.yaml
+  config:
+    import: "configserver:http://localhost:8888"   # no "optional:": refuse to start without our config
+  cloud:
+    config:
+      username: config-client
+      password: config-pass

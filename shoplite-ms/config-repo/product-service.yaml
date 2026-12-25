@@ -1,0 +1,104 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/product_db?reWriteBatchedInserts=true&ApplicationName=product-service
+    username: product_user
+    password: product_pass
+    hikari:
+      pool-name: product-pool
+      maximum-pool-size: 10
+      minimum-idle: 10
+      connection-timeout: 5000
+      max-lifetime: 1800000
+      keepalive-time: 300000
+      leak-detection-threshold: 20000
+  jpa:
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+        default_batch_fetch_size: 50
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 500ms           # a slow/down Redis costs at most 500 ms per call, then the DB answers
+      connect-timeout: 500ms
+  cache:
+    cache-names: products
+    redis:
+      time-to-live: 10m        # safety net: a missed eviction is stale for at most 10 minutes
+      key-prefix: "product-service::"
+      cache-null-values: false
+  mvc:
+    apiversion:
+      use:
+        header: API-Version
+      default: 1
+  http:
+    serviceclient:
+      exchange-rates:
+        base-url: https://api.frankfurter.dev/v1
+        connect-timeout: 2s
+        read-timeout: 3s
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # keys come from auth-service (fetched on the first token, then cached);
+          # issuer-uri here is only checked against the token's "iss" claim (jwk-set-uri wins, no discovery)
+          jwk-set-uri: http://localhost:9000/.well-known/jwks.json
+          issuer-uri: http://localhost:9000
+          audiences:
+            - shoplite-api
+          authorities-claim-name: authorities
+          authority-prefix: ""   # claim already holds ROLE_ADMIN, product:write, ...
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,loggers,prometheus,circuitbreakers,retries,refresh
+  health:
+    redis:
+      enabled: false   # the cache is optional: Redis down must not make product-service DOWN
+
+info:
+  app:
+    name: product-service
+    version: 0.0.1
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      exchangeRates:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 20s
+        automatic-transition-from-open-to-half-open-enabled: true
+        permitted-number-of-calls-in-half-open-state: 2
+        record-exceptions:
+          - com.shoplite.product.pricing.ExchangeRateUnavailableException
+        ignore-exceptions:
+          - com.shoplite.product.pricing.UnsupportedCurrencyException
+  retry:
+    instances:
+      exchangeRates:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - com.shoplite.product.pricing.ExchangeRateUnavailableException
+
+logging:
+  level:
+    com.shoplite.product: INFO
+    org.hibernate.SQL: DEBUG
+    org.springframework.security.oauth2.server.resource: DEBUG

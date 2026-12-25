@@ -1,0 +1,47 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/auth_db?ApplicationName=auth-service
+    username: auth_user
+    password: auth_pass
+    hikari:
+      pool-name: auth-pool
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 5000
+      max-lifetime: 1800000
+      keepalive-time: 300000
+
+shoplite:
+  security:
+    jwt:
+      issuer: http://localhost:9000
+      audience: shoplite-api
+      access-token-ttl: 15m
+      refresh-token-ttl: 7d
+      key-id: shoplite-2026-12
+      private-key: file:../secrets/jwt/private.pem   # only auth-service has the private key
+      public-key: file:../secrets/jwt/public.pem     # published at /.well-known/jwks.json
+    login-protection:
+      max-failed-attempts: 5
+      lock-duration: 15m
+    rate-limit:
+      login:
+        capacity: 10
+        period: 1m
+        max-tracked-clients: 100000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,loggers,prometheus,refresh
+
+info:
+  app:
+    name: auth-service
+    version: 0.0.1
+
+logging:
+  level:
+    com.shoplite.auth: DEBUG
+    org.springframework.security.authentication: DEBUG
