@@ -1,0 +1,104 @@
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          # Turns on X-Forwarded-For to the services (off without it since Gateway 4.1, and incoming
+          # X-Forwarded-* headers are stripped). Regex of the proxies IN FRONT of the gateway whose
+          # X-Forwarded-For may be trusted, e.g. a cloud load balancer. Locally there is none: every client is
+          # untrusted, so its own X-Forwarded-For is dropped and the gateway writes the real client address.
+          trusted-proxies: '10\.99\.0\.\d{1,3}'   # single quotes: YAML keeps the backslashes as is
+          httpclient:
+            connect-timeout: 2000      # ms: a stopped instance fails fast
+            response-timeout: 10s      # slowest downstream call (order placement) must fit inside
+          routes:
+            # more specific than /api/products/** and owned by order-service: must win, so lower order
+            - id: product-sales
+              uri: lb://order-service
+              order: -1
+              predicates:
+                - Path=/api/products/*/sales
+                - Method=GET
+            - id: products
+              uri: lb://product-service
+              predicates:
+                - Path=/api/products/**
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: 5      # tokens added per second (steady rate)
+                    redis-rate-limiter.burstCapacity: 10     # bucket size: short bursts up to 10
+                    redis-rate-limiter.requestedTokens: 1    # cost of one request
+                    key-resolver: "#{@clientKeyResolver}"    # per user, or per IP when anonymous
+            # placing an order is the expensive write (stock reservation + payment): strict limit on POST only
+            - id: orders-place
+              uri: lb://order-service
+              predicates:
+                - Path=/api/orders
+                - Method=POST
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: 1
+                    redis-rate-limiter.burstCapacity: 3
+                    redis-rate-limiter.requestedTokens: 1
+                    key-resolver: "#{@clientKeyResolver}"
+            # reads, notes, item removal: same limit as the catalog, so a UI loading order history isn't throttled
+            - id: orders
+              uri: lb://order-service
+              predicates:
+                - Path=/api/orders/**,/api/payments/**
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: 5
+                    redis-rate-limiter.burstCapacity: 10
+                    redis-rate-limiter.requestedTokens: 1
+                    key-resolver: "#{@clientKeyResolver}"
+            # no gateway limit here: auth-service has its own per-IP login limit (Bucket4j)
+            - id: auth
+              uri: lb://auth-service
+              predicates:
+                - Path=/api/auth/**,/api/me/**
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 500ms           # Redis down: the rate limiter fails open (lets requests through) and logs an error
+      connect-timeout: 500ms
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:9000/.well-known/jwks.json
+          issuer-uri: http://localhost:9000
+          audiences:
+            - shoplite-api
+          authorities-claim-name: authorities
+          authority-prefix: ""   # claim already holds ROLE_ACTUATOR, order:create, ...
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,gateway,refresh
+  endpoint:
+    gateway:
+      access: read-only   # off by default (Access.NONE) since Gateway 5: read-only = GET /actuator/gateway/routes, ...
+    health:
+      group:
+        readiness:
+          include: readinessState   # the gateway has no DB (shared default includes db); Redis is optional
+  health:
+    redis:
+      enabled: false   # rate limiter fails open: Redis down must not make the gateway DOWN
+
+info:
+  app:
+    name: gateway
+    version: 0.0.1
+
+logging:
+  level:
+    com.shoplite.gateway: INFO
+    org.springframework.cloud.gateway.filter.ratelimit: DEBUG   # "response: Response{allowed=false, ...}"

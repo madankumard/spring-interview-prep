@@ -21,7 +21,9 @@ eureka:
       defaultZone: http://eureka-client:eureka-pass@localhost:8761/eureka/
     registry-fetch-interval-seconds: 5         # local dev: notice new/stopped instances in ~5s (default 30s)
   instance:
-    lease-renewal-interval-in-seconds: 5       # heartbeat every 5s (default 30s)
+    hostname: localhost                        # local dev: register "localhost", not the PC name (the gateway's Netty
+                                               # DNS resolver can't resolve DESKTOP-xxx.mshome.net); containers: prefer-ip-address
+    lease-renewal-interval-in-seconds: 5      # heartbeat every 5s (default 30s)
     lease-expiration-duration-in-seconds: 15   # no heartbeat for 15s -> evicted (default 90s)
 
 management:

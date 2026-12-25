@@ -107,15 +107,33 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   off). order-service pins `spring.http.clients.imperative.factory: jdk`, because the Eureka client brings
   Apache HttpClient 5 and `ConnectFailurePredicate` matches the JDK connect exceptions.
   Start order: config-server, discovery-server, auth, product, order.
+- **Gateway (M8):** reactive Spring Cloud Gateway (`spring-cloud-starter-gateway-server-webflux`, properties under
+  `spring.cloud.gateway.server.webflux`), routes in `config-repo/gateway.yaml` (refreshable). Routes: `product-sales`
+  (`GET /api/products/*/sales` → order-service, `order: -1`), `products`, `orders` (`/api/orders/**`, `/api/payments/**`),
+  `auth` (`/api/auth/**`, `/api/me/**`), all `lb://`. The gateway is a **resource server** (coarse check: valid JWT;
+  public: login, refresh, `GET /api/products/**`) and forwards `Authorization` unchanged; services keep their own rules.
+  `RequestRateLimiter` with Redis, key = JWT subject or client IP (products and order reads 5/s burst 10, `orders-place` = `POST /api/orders` 1/s burst 3, auth has its
+  own Bucket4j limit). `RequestIdWebFilter` (a `WebFilter` before security, so 401/403 are logged too) sets a validated
+  `X-Request-Id` (client value kept only if `[A-Za-z0-9-]{1,64}`), which every service reuses in its logs. Services register
+  as `eureka.instance.hostname: localhost`, because the gateway's Netty DNS resolver can't resolve the Windows PC name.
+  auth-service uses `server.forward-headers-strategy: native` (in `config-repo/auth-service.yaml`) so its login limit sees
+  the real client IP from `X-Forwarded-For`, not the gateway's. The gateway only sends `X-Forwarded-For` when
+  `spring.cloud.gateway.server.webflux.trusted-proxies` is set (since Gateway 4.1); it names the proxies in front of the
+  gateway (none locally), so a client's own `X-Forwarded-For` is dropped and the real client address is written.
+  Security has the services' three chains in WebFlux form (actuator incl. `/actuator/gateway/**`, `/api/**`, deny
+  the rest), stateless via `NoOpServerSecurityContextRepository` + `NoOpServerRequestCache`, and the same problem+json
+  401/403 bodies. `/actuator/gateway/routes` needs `management.endpoint.gateway.access: read-only` (off by default).
+  TokenRelay (gateway as OAuth2 client / BFF) moves to MS 12. Start order: config-server, discovery-server, auth,
+  product, order, gateway.
 - **Known gap until M10:** a declined payment rolls back the order locally, but the stock
   reserved in product-service stays reserved.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
   gets a specific route for it in M8.
 - **Saga (orchestration)** in order-service: reserve stock, then charge the payment.
   If the payment fails, release stock as the compensation.
-- **Security:** auth-service signs tokens with the private key. Every other service is a
+- **Security:** auth-service signs tokens with the private key. Every other service (and the gateway) is a
   resource server that validates tokens with the public key from JWKS
-  (`jwk-set-uri`). The gateway adds TokenRelay in M8.
+  (`jwk-set-uri`). TokenRelay comes with MS 12.
 - **No Kafka** (separate project): async work goes through the outbox relay over REST.
 
 ## 5. Build order (each milestone ends runnable)
@@ -131,7 +149,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 | M5 | Liveness and readiness probes on every service | MS 11 |
 | M6 | config-server | Cloud 2 |
 | M7 | discovery-server; order-service finds product-service by name | Cloud 3 |
-| M8 | gateway in front; TokenRelay | Cloud 4, MS 12 |
+| M8 | gateway in front (routes, JWT check, Redis rate limit); TokenRelay later | Cloud 4, MS 12 |
 | M9 | Tracing with Zipkin | Cloud 6 |
 | M10 | Saga, Outbox and idempotent-consumer code | MS 5–8 code |
 | M11 | Everything in docker-compose; contract test between order and product | Test 11 |
@@ -148,7 +166,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 shoplite-ms/
 ├── pom.xml                 parent (Boot 4.2.1, Spring Cloud 2026.0.1 BOM, Java 25)
 │                           Cloud 2026.0.x is built on Boot 4.2; the monolith stays on 4.1.2
-├── compose.yaml            postgres (+ redis M4b, zipkin later)
+├── compose.yaml            postgres, redis (product cache M4b + gateway rate limit M8), zipkin later
 ├── docker/postgres/init.sql   creates auth_db, product_db, order_db + users
 ├── secrets/jwt/            key pair (auth-service only needs the private key)
 ├── auth-service/

@@ -208,3 +208,81 @@ spring:
 - With only a few instances, stopping one already drops the heartbeats below the 85% threshold. Eureka would then stop evicting and keep dead instances forever, which is confusing while you test.
 
 - In **production** you leave it **on**, because a network split is exactly the case it protects against.
+
+## Cloud 4 — Spring Cloud Gateway — routes, predicates, filters, rate limiting, auth; API Gateway vs Backend-for-Frontend
+
+**Answer:**
+- An **API gateway** is the **single entry point** for all clients. Clients call one address, and the gateway forwards each request to the right service, so they never need to know how many services there are or where they run.
+
+- **Spring Cloud Gateway** builds this from **routes**. A route has an **id**, a target **uri**, **predicates** that decide which requests it matches, and **filters** that change the request or response on the way through. Cross-cutting work, like **checking the token**, **rate limiting** and adding a **request id**, happens once at the edge instead of in every service.
+
+- In ShopLite, the `gateway` (8080) routes `/api/auth/**` to auth-service, `/api/products/**` to product-service and `/api/orders/**` to order-service, all through **`lb://`** names from Eureka. It validates the JWT and limits requests per user with Redis. Each service still checks its **own** fine-grained permissions.
+
+**Key points:**
+- **Two flavours, new names:** the classic gateway is **reactive** (WebFlux on Netty), and there is also a **Server WebMVC** version for servlet stacks. Since Spring Cloud **2025.0**, the starter is **`spring-cloud-starter-gateway-server-webflux`** and properties live under **`spring.cloud.gateway.server.webflux`**. The old `spring-cloud-starter-gateway` and `spring.cloud.gateway.routes` prefix are gone, and **Zuul** (Netflix) was retired years ago.
+
+- **Routes and predicates:** a **predicate** is a condition on the request, such as `Path`, `Method`, `Header`, `Host`, `Query` or `After`. All predicates of a route must match, and the first matching route wins, so a **more specific route needs a lower `order`**. In ShopLite, `/api/products/*/sales` lives in order-service, so its route must come before the general products route.
+```yaml
+routes:
+  - id: product-sales
+    uri: lb://order-service
+    order: -1
+    predicates:
+      - Path=/api/products/*/sales
+  - id: products
+    uri: lb://product-service
+    predicates:
+      - Path=/api/products/**
+```
+
+- **Filters:** a **route filter** (`GatewayFilter`) applies to one route, for example `RequestRateLimiter`, `RewritePath`, `AddRequestHeader`, `Retry` or `CircuitBreaker`. A **global filter** (`GlobalFilter`) applies to every route. Each filter has a **"pre"** part that runs before the call to the service and a **"post"** part that runs after the response comes back.
+```java
+public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+    // pre: add X-Request-Id to the request
+    return chain.filter(mutatedExchange)
+            .doFinally(s -> log.info("status={}", exchange.getResponse().getStatusCode())); // post
+}
+```
+
+- **GlobalFilter vs WebFilter:** a `GlobalFilter` only runs for requests that **matched a route**, after Spring Security. A request rejected with **401/403** never reaches it. Anything that must see **every** request, like a request id or an access log, is a plain **`WebFilter`** ordered before security. In ShopLite, `RequestIdWebFilter` sets `X-Request-Id` at **commit time**, because the gateway *adds* the service's response headers, and setting it earlier sends the header twice.
+
+- **Rate limiting:** the built-in **`RequestRateLimiter`** filter uses a **token bucket** stored in **Redis**, so every gateway instance shares the same counts. **`replenishRate`** is how many tokens come back per second, **`burstCapacity`** is the bucket size, and a **`KeyResolver`** decides whose bucket it is (user, IP, API key). Over the limit, the client gets **429 Too Many Requests**, plus `X-RateLimit-*` headers.
+```java
+@Bean
+KeyResolver clientKeyResolver() {
+    return exchange -> exchange.getPrincipal().map(p -> "user:" + p.getName())
+            .switchIfEmpty(Mono.fromSupplier(() -> "ip:" + clientIp(exchange)));
+}
+```
+
+- **Auth at the edge:** the gateway is an **OAuth2 resource server**. It rejects requests with a missing or invalid JWT with **401** before they reach any service, and it **forwards the `Authorization` header** unchanged. The services validate the token **again** and check detailed authorities like `order:create`, because nothing guarantees that every request came through the gateway (**zero trust**).
+
+- **Redis down → fail open:** if Redis is unreachable, `RedisRateLimiter` **lets requests through** and logs an error, so a cache outage doesn't take the whole API down. That's why the gateway's readiness probe doesn't include Redis.
+
+**Follow-ups:**
+
+### Q: What's the difference between an API Gateway and a Backend-for-Frontend (BFF)?
+- An **API gateway** is one **generic** entry point for all clients. It routes, authenticates and rate limits, but it doesn't contain business logic or shape responses for a particular screen.
+
+- A **BFF** is a backend made **for one client type**, like one for the web app and one for the mobile app. It **combines several service calls** into the response that screen needs, and it often holds the **OAuth2 login session**, so the browser only gets a cookie and never sees a token (TokenRelay, MS 12). Many systems use both: a gateway in front, and BFFs behind or as part of it.
+
+---
+
+### Q: Why not put all security in the gateway and skip it in the services?
+- Then any request that **bypasses the gateway**, like a call from inside the network, a misconfigured route or a compromised service, would get full access. **Defense in depth** means each service still validates the token and checks its own permissions.
+
+- The gateway does the **cheap, coarse** checks (valid token, rate limit) and stops bad traffic early. The service knows its domain rules, such as "only the owner can see this order".
+
+---
+
+### Q: Doesn't the gateway become a single point of failure and a bottleneck?
+- It can, so you run **several gateway instances** behind a load balancer. They are stateless, and the rate-limit state lives in Redis, so any instance can serve any request.
+
+- The reactive gateway uses **non-blocking I/O** on Netty, so a few threads handle many open connections while waiting for slow services. Keep **business logic out** of the gateway, so it stays thin and fast.
+
+---
+
+### Q: How does the gateway know where to send `lb://product-service`?
+- The `ReactiveLoadBalancerClientFilter` sees the **`lb://`** scheme and asks **Spring Cloud LoadBalancer** for an instance. LoadBalancer gets the list from **Eureka** and picks one, round robin, exactly as order-service does for its own calls (Cloud 3).
+
+- If no instance is registered, the gateway answers **503 Service Unavailable**.

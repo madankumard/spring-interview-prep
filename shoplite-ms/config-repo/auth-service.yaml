@@ -1,3 +1,9 @@
+server:
+  # behind the gateway, getRemoteAddr() is the gateway: take the client IP from X-Forwarded-For instead.
+  # Tomcat trusts that header only from internal proxies (localhost, 10.x, 192.168.x, ...), so a client
+  # calling auth-service directly can't fake its IP. Needs a restart (not refreshable).
+  forward-headers-strategy: native
+
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5433/auth_db?ApplicationName=auth-service
