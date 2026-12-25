@@ -683,6 +683,91 @@ startupProbe:
 
 - A **Dockerfile** gives full control: a specific base image, extra OS packages or agents, or company build rules. Either way, use a **layered jar** so dependency layers are cached and only the small application layer changes on each build.
 
+## MS 12 — Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14) — do after Cloud 4 (needs the gateway)
+
+**Answer:**
+- Inside a microservice system you **don't trust the network**: a request that comes from "inside" isn't safe just because of where it came from. This is called **zero trust**. Every service checks **who is calling** and **what they're allowed to do**, even behind the gateway.
+
+- A call can carry two kinds of identity. The **user's** identity travels as the user's access token, which the gateway and the services **pass on** (token relay). The **service's own** identity is either a **Client Credentials** token (Security 14) or a **client certificate** in **mTLS**.
+
+- In ShopLite, the gateway validates the JWT and **forwards the `Authorization` header unchanged**. order-service passes the same token on to product-service, and every service validates it again with auth-service's public key. The gateway's **`TokenRelay`** filter is for the other setup, where the gateway logs the user in itself, as a BFF.
+
+**Key points:**
+- **Two ways a gateway handles user tokens.** As a **resource server** (ShopLite), the client already sends a bearer token, the gateway checks it, and the header simply travels on. As an **OAuth2 client** (`oauth2Login`, a BFF), the browser only has a **session cookie**, the gateway holds the tokens, and the **`TokenRelay`** filter adds `Authorization: Bearer <access token>` to the downstream request. It also refreshes the token when it expires.
+```yaml
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: orders
+              uri: lb://order-service
+              predicates:
+                - Path=/api/orders/**
+              filters:
+                - TokenRelay=
+```
+
+- **Relaying the token between services:** when order-service calls product-service for a user, it sends the **same user token** along. product-service then knows the **real user**, checks `order:create`, and can audit who reserved the stock. ShopLite does this with a request interceptor on the HTTP service group.
+```java
+builder.requestInterceptor((request, body, execution) -> {
+    if (SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt) {
+        request.getHeaders().setBearerAuth(jwt.getToken().getTokenValue());
+    }
+    return execution.execute(request, body);
+});
+```
+
+- **The weakness of plain relay:** the same token works at **every** service that accepts its audience. If one service leaks it, it can be replayed anywhere. **Token Exchange** (RFC 8693) fixes that: the service swaps the user's token for a new one with a **narrow audience and scopes**, meant only for the next service.
+
+- **Calls without a user** use the service's own identity. A scheduled job or an outbox relay has no user token to relay, so it gets a **Client Credentials** token for itself, and the downstream service checks the service's permissions (Security 14).
+
+- **mTLS (mutual TLS):** in normal TLS only the server shows a certificate. In mTLS **both sides** do, so product-service knows the caller really is order-service, and the traffic is **encrypted**. Spring Boot sets it up with **SSL bundles**. The server requires a client certificate, and the calling client presents one from the same internal CA.
+```yaml
+spring:
+  ssl:
+    bundle:
+      jks:
+        internal:
+          keystore: { location: file:secrets/tls/order-service.p12, password: ${TLS_PASSWORD}, type: PKCS12 }
+          truststore: { location: file:secrets/tls/ca.p12, password: ${TLS_PASSWORD}, type: PKCS12 }
+server:
+  ssl:
+    bundle: internal
+    client-auth: need          # no valid client certificate -> TLS handshake fails
+```
+
+- **In practice, a service mesh** (Istio, Linkerd) usually does mTLS for you. A **sidecar proxy** next to each service handles the certificates, **rotates** them automatically and enforces rules like "only order-service may call product-service", without any change to the application code.
+
+**Follow-ups:**
+
+### Q: The gateway already validated the token. Why does each service validate it again?
+- Because the services are still **reachable without the gateway**, through another service, a misconfigured route or someone inside the network. If a service trusted every request "because the gateway checked it", one gap would open all of them.
+
+- Validating a JWT is cheap: it's a signature check with a cached public key, with no call to auth-service. And only the service knows its own fine-grained rules, like `product:write` or "only the order's owner".
+
+---
+
+### Q: Token relay or Client Credentials — when do you use which?
+- Use **token relay** when the downstream service must act **for the user** and apply the user's permissions, as when order-service reserves stock for the user placing the order.
+
+- Use **Client Credentials** when the call is the **service's own job**, with no user, like a nightly sync or an outbox relay. Mixing them up either loses the user's identity or gives a background job a user's powers.
+
+---
+
+### Q: If you have JWTs, do you still need mTLS?
+- They answer different questions. A **JWT** says **which user** (and with what permissions) a request is for. **mTLS** proves **which service** is on the other end of the connection, and encrypts the traffic.
+
+- Many systems use both: mTLS between services (often through a mesh) plus the user's JWT inside the request. Then a stolen token alone isn't enough, because the attacker also needs a valid service certificate.
+
+---
+
+### Q: What is a service mesh, and why is it popular for this?
+- A **service mesh** puts a small **proxy (sidecar)** next to every service instance, and all traffic goes through these proxies. They do **mTLS, retries, timeouts and traffic rules** outside the application code.
+
+- For security, the big win is that **certificates are issued and rotated automatically**, and access rules are central. Doing mTLS by hand in every Spring service means managing keystores, expiry and rotation yourself.
+
 ## MS 13 — Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation
 
 **Answer:**

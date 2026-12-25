@@ -97,7 +97,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 - [ ] Config Server (8888) for shared config → Cloud 2
 - [ ] Eureka discovery-server (8761) + Spring Cloud LoadBalancer → Cloud 3
 - [ ] Spring Cloud Gateway (8080) in front: routes, rate limiting → Cloud 4
-- [ ] Auth at the gateway + TokenRelay to the services → MS 12
+- [ ] Auth at the gateway + TokenRelay to the services → MS 12 (notes only; Keycloak TokenRelay + mTLS = separate project, see `shoplite-ms-plan.md` §8)
 - [ ] Micrometer Tracing + Zipkin; trace ID in every log line → Cloud 6
 - [ ] Coding revisit of MS questions that need several services (ask as `MS N code`):
   - [ ] Saga (orchestration over REST): order-service reserves stock in product-service, cancels the reservation when payment fails → MS 5, 6
@@ -317,7 +317,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 
 **Operations**
 - [x] **11.** Actuator liveness/readiness probes; containerizing recap (Dockerfile vs Buildpacks — see Boot 13)
-- [ ] **12.** Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14) — do after Cloud 4 (needs the gateway)
+- [x] **12.** Securing service-to-service calls — Gateway TokenRelay, mTLS (Client Credentials already covered in Security 14) — do after Cloud 4 (needs the gateway)
 
 **Performance**
 - [x] **13.** Distributed caching — @Cacheable with Redis, cache-aside, TTL and invalidation

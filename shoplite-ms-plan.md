@@ -123,7 +123,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   Security has the services' three chains in WebFlux form (actuator incl. `/actuator/gateway/**`, `/api/**`, deny
   the rest), stateless via `NoOpServerSecurityContextRepository` + `NoOpServerRequestCache`, and the same problem+json
   401/403 bodies. `/actuator/gateway/routes` needs `management.endpoint.gateway.access: read-only` (off by default).
-  TokenRelay (gateway as OAuth2 client / BFF) moves to MS 12. Start order: config-server, discovery-server, auth,
+  TokenRelay (gateway as OAuth2 client / BFF) and mTLS: out of scope, see §8. Start order: config-server, discovery-server, auth,
   product, order, gateway.
 - **Known gap until M10:** a declined payment rolls back the order locally, but the stock
   reserved in product-service stays reserved.
@@ -133,7 +133,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   If the payment fails, release stock as the compensation.
 - **Security:** auth-service signs tokens with the private key. Every other service (and the gateway) is a
   resource server that validates tokens with the public key from JWKS
-  (`jwk-set-uri`). TokenRelay comes with MS 12.
+  (`jwk-set-uri`). TokenRelay and mTLS are out of scope (§8).
 - **No Kafka** (separate project): async work goes through the outbox relay over REST.
 
 ## 5. Build order (each milestone ends runnable)
@@ -149,7 +149,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 | M5 | Liveness and readiness probes on every service | MS 11 |
 | M6 | config-server | Cloud 2 |
 | M7 | discovery-server; order-service finds product-service by name | Cloud 3 |
-| M8 | gateway in front (routes, JWT check, Redis rate limit); TokenRelay later | Cloud 4, MS 12 |
+| M8 | gateway in front (routes, JWT check, Redis rate limit); TokenRelay and mTLS out of scope (§8) | Cloud 4, MS 12 |
 | M9 | Tracing with Zipkin | Cloud 6 |
 | M10 | Saga, Outbox and idempotent-consumer code | MS 5–8 code |
 | M11 | Everything in docker-compose; contract test between order and product | Test 11 |
@@ -183,3 +183,16 @@ shoplite-ms/
 - Extract inventory-service from product-service (stock writes vs catalog reads).
 - Extract payment-service from order-service (longer Saga).
 - One Postgres container per service instead of one shared container.
+
+## 8. Out of scope (separate project later)
+
+Decided while doing MS 12 (notes only in `notes/microservices.md`):
+
+- **Gateway TokenRelay with Keycloak.** Keycloak in Docker as the OAuth2 authorization server, a gateway with
+  `oauth2Login` (BFF: the browser only gets a session cookie) and the `TokenRelay=` filter adding the access token to
+  downstream calls. Not in shoplite-ms because auth-service issues JWTs directly (no authorization-code login), so it
+  needs either Keycloak or turning auth-service into a Spring Authorization Server.
+- **mTLS between services.** An internal CA plus a certificate per service, Spring Boot SSL bundles
+  (`server.ssl.bundle`, `server.ssl.client-auth: need`, `spring.http.clients.ssl.bundle`), so product-service only
+  accepts callers with a valid certificate. Not in shoplite-ms because it touches every hop (gateway, order-service,
+  Eureka registration and health checks over HTTPS); in practice a service mesh (Istio, Linkerd) does this.
