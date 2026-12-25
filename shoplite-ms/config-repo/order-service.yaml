@@ -24,10 +24,14 @@ spring:
       pageable:
         max-page-size: 100
   http:
+    clients:
+      imperative:
+        factory: jdk   # pin the JDK HttpClient: the Eureka client brings Apache HttpClient 5, which Boot would pick instead,
+                       # and ConnectFailurePredicate matches the JDK's connect exceptions
     serviceclient:
       product-service:
-        # hard-coded host:port on purpose until M7 (Eureka): feel the pain before service discovery fixes it
-        base-url: http://localhost:9001
+        # lb:// = ask Eureka for a product-service instance on every call (Spring Cloud LoadBalancer, round robin)
+        base-url: lb://product-service
         connect-timeout: 2s
         read-timeout: 3s
   security:

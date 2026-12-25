@@ -328,7 +328,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 
 - [x] ⭐ **1.** Retired Netflix stack and replacements (Hystrix → Resilience4j, Ribbon → LoadBalancer, Zuul → Gateway, Sleuth → Micrometer Tracing); release trains and Boot compatibility
 - [x] **2.** Config Server, @RefreshScope, Spring Cloud Bus; externalized config and 12-factor app
-- [ ] **3.** Service discovery — client-side vs server-side; Eureka (registration, heartbeats, self-preservation) + Spring Cloud LoadBalancer
+- [x] **3.** Service discovery — client-side vs server-side; Eureka (registration, heartbeats, self-preservation) + Spring Cloud LoadBalancer
 - [ ] ⭐ **4.** Spring Cloud Gateway — routes, predicates, filters, rate limiting, auth; API Gateway vs Backend-for-Frontend
 - [ ] **5.** OpenFeign vs HTTP interface clients
 - [ ] **6.** Distributed tracing — Micrometer Tracing + Zipkin / OpenTelemetry; centralized logging, correlation IDs

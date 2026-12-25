@@ -10,6 +10,19 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+  cloud:
+    loadbalancer:
+      cache:
+        ttl: 5s                                # LoadBalancer's copy of the instance list (default 35s)
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://eureka-client:eureka-pass@localhost:8761/eureka/
+    registry-fetch-interval-seconds: 5         # local dev: notice new/stopped instances in ~5s (default 30s)
+  instance:
+    lease-renewal-interval-in-seconds: 5       # heartbeat every 5s (default 30s)
+    lease-expiration-duration-in-seconds: 15   # no heartbeat for 15s -> evicted (default 90s)
 
 management:
   endpoint:

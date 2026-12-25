@@ -19,10 +19,11 @@
 
     <modules>
         <module>config-server</module>
+        <module>discovery-server</module>
         <module>product-service</module>
         <module>auth-service</module>
         <module>order-service</module>
-        <!-- next: discovery-server (M7), gateway (M8) -->
+        <!-- next: gateway (M8) -->
     </modules>
 
     <properties>

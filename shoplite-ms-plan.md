@@ -101,6 +101,12 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   `<service>.yaml` holds the rest. Each service keeps only port, name and `spring.config.import`
   locally, and fails to start without config-server. No Spring Cloud Bus (no broker): refresh per
   instance with `POST /actuator/refresh` (ops token).
+- **Discovery (M7):** discovery-server (Eureka, 8761, HTTP Basic `eureka-client`) has its own local
+  config (no config-server), so it starts without other dependencies. Client settings live in
+  `config-repo/application.yaml` with fast dev timings (5s heartbeat/fetch, 15s lease, self-preservation
+  off). order-service pins `spring.http.clients.imperative.factory: jdk`, because the Eureka client brings
+  Apache HttpClient 5 and `ConnectFailurePredicate` matches the JDK connect exceptions.
+  Start order: config-server, discovery-server, auth, product, order.
 - **Known gap until M10:** a declined payment rolls back the order locally, but the stock
   reserved in product-service stays reserved.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
@@ -131,7 +137,8 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 | M11 | Everything in docker-compose; contract test between order and product | Test 11 |
 
 - Until M7, services call each other with hard-coded `localhost` URLs, on purpose, so the
-  need for service discovery is felt before Eureka fixes it.
+  need for service discovery is felt before Eureka fixes it. From M7, order-service calls
+  `lb://product-service` (HTTP service group + Spring Cloud LoadBalancer, no Java change).
 - M0–M3 are the initial setup that Claude creates (moving the monolith code), one service
   at a time after a short discussion. From M4 on, new code is shown in chat and typed by hand.
 

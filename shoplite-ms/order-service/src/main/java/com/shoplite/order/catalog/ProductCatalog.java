@@ -37,7 +37,9 @@ public class ProductCatalog {
             // a business answer from product-service (unknown product, out of stock): pass it on to the client
             ProblemDetail upstream = ex.getResponseBodyAs(ProblemDetail.class);
             throw new ProductReservationRejectedException(ex.getStatusCode(), upstream);
-        } catch (RestClientException ex) {
+        } catch (RestClientException | IllegalStateException ex) {
+            // RestClientException: product-service unreachable, timed out or 5xx
+            // IllegalStateException: LoadBalancer found no registered product-service instance in Eureka
             log.warn("Stock reservation in product-service failed: {}", ex.getMessage());
             throw new ProductCatalogUnavailableException(ex);
         }

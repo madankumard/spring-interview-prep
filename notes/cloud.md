@@ -17,7 +17,7 @@
 public List<ReservedProduct> reserve(List<StockReservationRequest.Line> lines) { ... }
 ```
 
-- **Ribbon → Spring Cloud LoadBalancer:** a **client-side load balancer** picks one instance of a service from the list it gets from discovery, using **round robin** by default. You enable it by marking the `RestClient.Builder` as **`@LoadBalanced`** and calling the service by its **name** instead of host and port (ShopLite M7).
+- **Ribbon → Spring Cloud LoadBalancer:** a **client-side load balancer** picks one instance of a service from the list it gets from discovery, using **round robin** by default. You enable it by marking a `RestClient.Builder` as **`@LoadBalanced`**, or for HTTP interface clients by setting the group's base URL to **`lb://<service-name>`**, and then calling the service by its **name** instead of host and port (ShopLite M7 uses `lb://product-service`).
 ```java
 @Bean
 @LoadBalanced
@@ -142,3 +142,69 @@ public class FakePaymentGateway implements PaymentGateway {
 - Often not. Kubernetes **ConfigMaps** and **Secrets** give each pod its config as files or environment variables, and Spring Boot reads them without any Spring Cloud dependency (Cloud 7).
 
 - Config Server is still useful when you want **Git history** for config, **one place for many environments**, or the same setup outside Kubernetes.
+
+## Cloud 3 — Service discovery — client-side vs server-side; Eureka (registration, heartbeats, self-preservation) + Spring Cloud LoadBalancer
+
+**Answer:**
+- **Service discovery** lets services find each other **by name** instead of a fixed host and port. Instances come and go all the time, through scaling, restarts and new containers with new addresses, so a hard-coded URL like `http://localhost:9001` breaks as soon as there is a second instance or the first one moves.
+
+- With **client-side discovery**, the caller asks a **registry** for the list of instances and **picks one itself**: this is Eureka plus Spring Cloud LoadBalancer. With **server-side discovery**, the caller sends every request to **one fixed address**, such as a Kubernetes Service or a cloud load balancer, and that component picks the instance.
+
+- In ShopLite, `discovery-server` (Eureka, 8761) is the registry. Every service **registers** itself at startup, and order-service calls **`lb://product-service`**, so each call goes to one of the registered product-service instances, **round robin**.
+
+**Key points:**
+- **Registration and heartbeats:** at startup an instance **registers** its name, host and port. Then it sends a **heartbeat** (a "renew") every **30 seconds**. If Eureka gets no heartbeat for **90 seconds**, it **evicts** the instance. On a graceful shutdown, the instance **deregisters** right away. ShopLite uses 5 s and 15 s locally, so changes show up quickly.
+```yaml
+eureka:
+  client:
+    service-url:
+      defaultZone: http://eureka-client:eureka-pass@localhost:8761/eureka/
+  instance:
+    lease-renewal-interval-in-seconds: 5
+    lease-expiration-duration-in-seconds: 15
+```
+
+- **Spring Cloud LoadBalancer** is the client-side load balancer that replaced Ribbon. It keeps a **cached list** of instances from Eureka and picks one per call, round robin by default. For an HTTP interface client, the group's base URL **`lb://product-service`** switches it on, with no Java code. For a plain `RestClient`, you mark the builder **`@LoadBalanced`**.
+```yaml
+spring:
+  http:
+    serviceclient:
+      product-service:
+        base-url: lb://product-service
+```
+
+- **Everything is cached, so the list can be stale.** The client refreshes its registry copy every 30 s, the Eureka server caches its answers for 30 s, and LoadBalancer caches its list for 35 s. A **crashed** instance can therefore still be picked for a while. That's why discovery goes together with a **retry on connect failures** (the next attempt picks another instance) and a **circuit breaker**.
+
+- **Self-preservation:** if Eureka suddenly receives far fewer heartbeats than expected (below **85%**), it assumes a **network problem** between itself and the instances, not that they all died. It then **stops evicting** anyone, and the dashboard shows a red "EMERGENCY" warning. That keeps healthy instances in the registry during a network split, at the cost of sometimes keeping dead ones.
+
+- **No instance at all:** if nothing is registered under the name, LoadBalancer throws `IllegalStateException: No instances available for product-service`. Map that like any other "service unavailable" error. In ShopLite, it becomes the catalog's **503**, and the circuit breaker counts it.
+
+- **Eureka favours availability (AP in CAP).** Several Eureka servers replicate to each other as peers, and each one answers from its own copy, even if that copy is a little out of date. In production you run **two or three** Eureka servers, and clients list all of them in `defaultZone`.
+
+**Follow-ups:**
+
+### Q: What happens when an instance crashes without deregistering?
+- Eureka keeps it until its **lease expires** (90 s by default), and clients keep it in their caches a little longer. During that time, some calls go to the dead instance and **fail on connect**.
+
+- A **retry** that only fires on connect failures sends the request to **another instance**, so callers just see a slower response. In ShopLite, with one of two product instances killed, every order still succeeded, each taking about 2.3 s.
+
+---
+
+### Q: What happens if Eureka itself goes down?
+- Clients keep using their **last cached registry**, so calls between already-known instances keep working. New instances can't register, and nobody learns about changes until Eureka is back.
+
+- That's why production runs **several Eureka servers** that replicate to each other.
+
+---
+
+### Q: Client-side or server-side discovery — which would you choose?
+- **Client-side** (Eureka + LoadBalancer) gives the caller control over the choice, with retries on another instance, zones and custom rules. It needs a discovery library in every service, though.
+
+- **Server-side** keeps the services simple and works for any language. On **Kubernetes**, Services and DNS already do this, so most teams there drop Eureka (Cloud 7).
+
+---
+
+### Q: Why disable self-preservation in local development?
+- With only a few instances, stopping one already drops the heartbeats below the 85% threshold. Eureka would then stop evicting and keep dead instances forever, which is confusing while you test.
+
+- In **production** you leave it **on**, because a network split is exactly the case it protects against.
