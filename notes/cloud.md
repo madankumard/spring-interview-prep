@@ -286,3 +286,83 @@ KeyResolver clientKeyResolver() {
 - The `ReactiveLoadBalancerClientFilter` sees the **`lb://`** scheme and asks **Spring Cloud LoadBalancer** for an instance. LoadBalancer gets the list from **Eureka** and picks one, round robin, exactly as order-service does for its own calls (Cloud 3).
 
 - If no instance is registered, the gateway answers **503 Service Unavailable**.
+
+## Cloud 5 — OpenFeign vs HTTP interface clients
+
+**Answer:**
+- Both let you call another service by writing only a **Java interface** with annotated methods. The framework generates the implementation at runtime, so you never write the `RestClient` code for building URLs, setting headers and parsing JSON yourself. They are called **declarative HTTP clients**.
+
+- **Spring Cloud OpenFeign** (`@FeignClient`) was the classic choice in Spring Cloud. It is now **feature-complete** and in **maintenance mode**: it gets fixes, but no new features. **HTTP interface clients** (`@HttpExchange`) are built into **Spring Framework 6+** itself, run on `RestClient` or `WebClient`, and are what Spring recommends for new code.
+
+- In ShopLite, order-service calls product-service through the HTTP interface **`ProductCatalogClient`**. Boot 4 creates the client from **`@ImportHttpServices`** and the `spring.http.serviceclient.product-service.*` properties, and `lb://product-service` makes it load-balanced through Eureka.
+
+**Key points:**
+- **An HTTP interface client** is an interface with `@HttpExchange` on the type (a common path) and **`@GetExchange`, `@PostExchange`, `@PutExchange`, `@DeleteExchange`** on the methods. The parameters use the same annotations as controllers: `@PathVariable`, `@RequestParam`, `@RequestBody`, `@RequestHeader`.
+```java
+@HttpExchange("/api/products")
+public interface ProductCatalogClient {
+
+    @PostExchange("/reservations")
+    List<ReservedProduct> reserve(@RequestBody StockReservationRequest request);
+}
+```
+
+- **Registering the client (Boot 4):** `@ImportHttpServices` puts the interfaces into a named **group**, and each group gets its own base URL and timeouts from properties. No factory code is needed. Before Boot 4, you built it yourself with `HttpServiceProxyFactory`.
+```java
+@Configuration
+@ImportHttpServices(group = "product-service", types = ProductCatalogClient.class)
+class ProductCatalogClientConfig { }
+```
+```yaml
+spring:
+  http:
+    serviceclient:
+      product-service:
+        base-url: lb://product-service
+        connect-timeout: 2s
+        read-timeout: 3s
+```
+
+- **OpenFeign** looks almost the same, but uses **Spring MVC annotations** on the interface and needs `spring-cloud-starter-openfeign` plus `@EnableFeignClients`. It has its own stack of **encoders, decoders, error decoders and interceptors**, and its own timeout settings (`spring.cloud.openfeign.client.config.*`).
+```java
+@FeignClient(name = "product-service")
+public interface ProductCatalogFeignClient {
+
+    @PostMapping("/api/products/reservations")
+    List<ReservedProduct> reserve(@RequestBody StockReservationRequest request);
+}
+```
+
+- **Cross-cutting behaviour:** with HTTP interfaces you customize the underlying **`RestClient.Builder`** per group, using the normal Spring tools: request interceptors, message converters and the configured HTTP client. ShopLite adds the **token relay** interceptor this way. Feign uses `RequestInterceptor` beans instead.
+```java
+@Bean
+RestClientHttpServiceGroupConfigurer productServiceTokenRelay() {
+    return groups -> groups.filterByName("product-service").forEachClient((group, builder) ->
+            builder.requestInterceptor(tokenRelayInterceptor));
+}
+```
+
+- **Errors:** an HTTP interface client throws the normal **`RestClientException`** types, such as `HttpClientErrorException.NotFound` or `ResourceAccessException`, exactly like `RestClient`. ShopLite's `ProductCatalog` catches them and turns them into domain exceptions. Feign throws its own **`FeignException`** unless you write an `ErrorDecoder`.
+
+- **Resilience:** both work with **Resilience4j**. ShopLite puts `@Retry` and `@CircuitBreaker` on the `ProductCatalog` method that wraps the client, instead of on the interface. That way the domain mapping and the fallback live in one class that you can test.
+
+**Follow-ups:**
+
+### Q: Why would you pick HTTP interface clients over OpenFeign today?
+- They are part of **Spring Framework**, with **no extra dependency**, and they use the same `RestClient` (or `WebClient`), message converters and observability as the rest of the app. One HTTP stack is easier to configure and debug than two.
+
+- OpenFeign is in **maintenance mode**, so new Spring features, like Boot 4's HTTP service groups and API versioning support, arrive for HTTP interfaces first. Existing Feign code doesn't need an urgent rewrite, but new clients should use `@HttpExchange`.
+
+---
+
+### Q: Can an HTTP interface client be reactive?
+- Yes. If the group is backed by **`WebClient`**, the methods can return **`Mono<T>`** or **`Flux<T>`**. With `RestClient` they return plain values, `ResponseEntity<T>` or `void`, and block the calling thread, which is fine with virtual threads.
+
+- The interface is the same either way. Only the client behind it and the return types change.
+
+---
+
+### Q: Should the client interface be shared as a library between the two services?
+- It's tempting: product-service publishes `ProductCatalogClient` and its DTOs as a jar, and order-service just uses it. But it **couples the services' release cycles**, because every change to the jar forces both to upgrade, and the consumer can't keep only the fields it needs.
+
+- ShopLite **copies** what it needs instead: order-service has its own `ReservedProduct` record with only the fields it reads. **Contract tests** (Test 11) then catch it when the two sides drift apart.
