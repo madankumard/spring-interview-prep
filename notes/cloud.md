@@ -366,3 +366,87 @@ RestClientHttpServiceGroupConfigurer productServiceTokenRelay() {
 - It's tempting: product-service publishes `ProductCatalogClient` and its DTOs as a jar, and order-service just uses it. But it **couples the services' release cycles**, because every change to the jar forces both to upgrade, and the consumer can't keep only the fields it needs.
 
 - ShopLite **copies** what it needs instead: order-service has its own `ReservedProduct` record with only the fields it reads. **Contract tests** (Test 11) then catch it when the two sides drift apart.
+
+## Cloud 6 — Distributed tracing — Micrometer Tracing + Zipkin / OpenTelemetry; centralized logging, correlation IDs
+
+**Answer:**
+- **Distributed tracing** follows **one request through every service** it touches. The whole request is one **trace**, and each hop or step inside it is a **span** with its own start time and duration. A tool like **Zipkin** draws the spans as a timeline, so I can see right away which service was slow or failed.
+
+- In Spring Boot 3+, tracing is done by **Micrometer Tracing**, the replacement for **Spring Cloud Sleuth**. It's a **facade**, like SLF4J for logging: my code and Spring's instrumentation talk to Micrometer, and a **bridge** (**Brave** or **OpenTelemetry**) does the real work and sends the spans to a backend such as Zipkin, Jaeger or Grafana Tempo.
+
+- Tracing and **centralized logging** work together. Every service writes its **trace ID** into each log line, all logs go to one place (ELK, Loki, Datadog), and searching for one trace ID shows **every log line of that request across all services**. In ShopLite, a Zipkin trace shows the gateway, order-service and product-service spans of one order, and the same trace ID appears in all three consoles.
+
+**Key points:**
+- **Propagation between services:** the trace ID travels in an HTTP header, by default the **W3C `traceparent`** header (`00-<traceId>-<parentSpanId>-01`). The instrumented clients (`RestClient` from Boot's builder, `WebClient`, the gateway's Netty client) **add it** to outgoing calls, and the receiving service **continues the same trace** instead of starting a new one. Older systems use **B3** headers (`X-B3-TraceId`), which Boot also accepts.
+```yaml
+management:
+  tracing:
+    propagation:
+      produce: W3C              # default; consume accepts W3C and B3
+```
+
+- **Choosing the stack in Boot 4:** **`spring-boot-starter-zipkin`** brings the **Brave** bridge plus the Zipkin reporter, so spans are sent straight to Zipkin's `/api/v2/spans`. **`spring-boot-starter-opentelemetry`** brings the **OpenTelemetry** bridge and sends spans over **OTLP**, usually to an **OpenTelemetry Collector** that forwards them to any backend. OTLP is the **vendor-neutral standard** most new systems choose, and Zipkin is the simplest to run locally.
+```yaml
+management:
+  tracing:
+    sampling:
+      probability: 1.0          # dev: trace everything; production often 0.1
+    export:
+      zipkin:
+        endpoint: http://localhost:9411/api/v2/spans
+```
+
+- **Context across threads:** the current span lives in a **ThreadLocal**, so it is lost when work moves to another thread. For **`@Async`** and scheduled tasks, Boot adds a **`ContextPropagatingTaskDecorator`** with one property. In **reactive** code (the gateway), Reactor moves work between threads all the time, so **`spring.reactor.context-propagation: auto`** restores the trace ID into the log context (MDC) for every operator.
+```yaml
+spring:
+  task:
+    execution:
+      propagate-context: true   # @Async listener logs the same trace ID
+  reactor:
+    context-propagation: auto   # WebFlux/gateway: trace ID in every log line
+```
+
+- **Correlation ID vs trace ID:** a **correlation ID** (like ShopLite's **`X-Request-Id`**) is an ID the application creates and passes along itself, and it's often **shown to the client** for support tickets. The **trace ID** is created by the tracing system and also gives **timings and parent-child structure**. Many teams keep both and link them by adding the request ID as a **span tag** at the edge, so a support ticket with a request ID leads straight to the trace.
+```java
+ServerRequestObservationContext.findCurrent(exchange.getAttributes())
+        .ifPresent(context -> context.addHighCardinalityKeyValue(KeyValue.of("request.id", requestId)));
+```
+
+- **Span tags vs metric tags:** a **high-cardinality** key value (request ID, order ID) goes **only on the span**, where unique values are fine. A **low-cardinality** key value (HTTP method, status) goes on the span **and** on the metric. Putting a request ID on a metric would create a new time series for every request.
+
+- **Cutting noise:** background calls like **Eureka heartbeats** use the same instrumented `RestClient`, so each one would become its own trace every few seconds. An **`ObservationPredicate`** bean can drop observations, for example HTTP client calls that have **no parent** (not part of any request). The **`management.observations.enable.*`** property switches off whole groups, such as Spring Security's filter-chain spans.
+```java
+@Bean
+ObservationPredicate skipBackgroundClientCalls() {
+    return (name, context) -> !(context instanceof ClientRequestObservationContext)
+            || context.getParentObservation() != null;
+}
+```
+
+**Follow-ups:**
+
+### Q: What is sampling, and why not trace 100% in production?
+- **Sampling** decides which requests are recorded. Recording every span costs CPU, network and storage in the tracing backend, so production often samples **10% or less**.
+
+- The decision is made **once, at the first service**, and travels in the `traceparent` header (the last `01` flag means sampled). All later services follow it, so a trace is either **complete or not recorded at all**, never half-recorded. Trace IDs still appear in the logs of unsampled requests.
+
+---
+
+### Q: What's the difference between Zipkin, Jaeger, OpenTelemetry and Micrometer Tracing?
+- **Micrometer Tracing** is the **API inside the Spring app**, and **Brave** and **OpenTelemetry** are the **libraries (bridges)** that create and export the spans.
+
+- **OpenTelemetry** is also a **standard and a wire protocol (OTLP)**, plus a **Collector** that receives, filters and forwards telemetry. **Zipkin, Jaeger and Grafana Tempo** are **backends**: they store traces and show them in a UI.
+
+---
+
+### Q: Why not just use correlation IDs in the logs instead of tracing?
+- A **correlation ID** only tells me which log lines belong together. It doesn't show **how long each hop took**, which call was inside which, or where time was spent waiting.
+
+- Tracing gives the **timeline and the call tree** for free, from Spring's instrumentation, without logging anything. A correlation ID is still useful as a **client-facing ID**, so the best setup links the two.
+
+---
+
+### Q: Why do I see a span for the HTTP client call and a separate one for the server?
+- The **client span** measures the call as order-service sees it, including the network and connection time. The **server span** in product-service measures only the work done there.
+
+- The gap between them is **network time or queuing**, which is often exactly what you are looking for when a call is slow.
