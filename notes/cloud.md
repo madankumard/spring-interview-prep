@@ -450,3 +450,79 @@ ObservationPredicate skipBackgroundClientCalls() {
 - The **client span** measures the call as order-service sees it, including the network and connection time. The **server span** in product-service measures only the work done there.
 
 - The gap between them is **network time or queuing**, which is often exactly what you are looking for when a call is slow.
+
+## Cloud 7 — On Kubernetes: Eureka/Config Server vs K8s Services/ConfigMaps/Secrets
+
+**Answer:**
+- Kubernetes already does at the **platform level** what Eureka and Config Server do inside the app. A **Service** gives a group of pods one **stable DNS name** and load-balances to them, which replaces **service discovery**. **ConfigMaps** and **Secrets** hand each pod its configuration as **environment variables or files**, which replaces a **config server**.
+
+- So on Kubernetes most teams **drop Eureka and Config Server**. order-service simply calls `http://product-service:9001`, and Spring Boot reads its config from what Kubernetes mounts, with no Spring Cloud dependency. That means **fewer moving parts**, nothing extra to run and secure, and it works the same for services written in any language.
+
+- Spring Cloud is still worth keeping when some services **run outside Kubernetes**, when you want config in **Git with history** and runtime refresh, or for a gradual migration. **Spring Cloud Kubernetes** is the middle ground: it keeps Spring's `DiscoveryClient` and config abstractions but reads them from the **Kubernetes API** instead of Eureka and Config Server.
+
+**Key points:**
+- **Discovery with a Service:** a Service has a fixed name and virtual IP. Kubernetes keeps its list of endpoints up to date and includes only pods whose **readiness probe** passes (MS 11), so a starting or overloaded pod gets no traffic. Clients just use the DNS name, and **kube-proxy** forwards to a ready pod.
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-service
+spec:
+  selector:
+    app: product-service      # every pod with this label
+  ports:
+    - port: 9001
+      targetPort: 9001
+```
+
+- **What changes in ShopLite:** the Eureka client dependency and `eureka.*` settings go away, and every `lb://` address becomes the Service's DNS name. The HTTP interface client and the gateway routes stay the same; only the URLs change.
+```yaml
+spring:
+  http:
+    serviceclient:
+      product-service:
+        base-url: http://product-service:9001   # was lb://product-service (Eureka + LoadBalancer)
+```
+
+- **Config with ConfigMaps and Secrets:** a **ConfigMap** holds normal settings and a **Secret** holds passwords and keys. They reach the pod as **environment variables** (Spring's relaxed binding turns `SPRING_DATASOURCE_URL` into `spring.datasource.url`) or as **mounted files**. A mounted `application.yaml` is read through `spring.config.import`, and secret files through `configtree:` (Boot 6).
+```yaml
+spring:
+  config:
+    import:
+      - "optional:file:/config/application.yaml"   # ConfigMap mounted as a file
+      - "optional:configtree:/run/secrets/"        # one Secret key = one property
+```
+
+- **Refreshing config:** when a ConfigMap changes, Kubernetes updates **mounted files** after a short delay but **never environment variables**. Spring Boot doesn't rebind on its own, so the usual answer is a **rolling restart** (`kubectl rollout restart deployment/order-service`). That replaces `@RefreshScope` + `/actuator/refresh`, and it's safer because every pod restarts with a clean, consistent config.
+
+- **Load balancing is per connection, not per request:** a Kubernetes Service balances at the **TCP level (L4)**. A client that keeps one **keep-alive** or **HTTP/2** connection open sends all its requests to the **same pod**. Eureka + Spring Cloud LoadBalancer picks an instance **per request**. That's why teams with long-lived connections add a **service mesh** (Istio, Linkerd), which balances per request.
+
+- **The gateway stays useful:** Kubernetes has **Ingress** and the newer **Gateway API** for routing outside traffic into the cluster, and simple routing can move there. Spring Cloud Gateway is still a good fit for **application-level** concerns like JWT checks, rate limits per user and request IDs, and it then routes to Service names instead of `lb://` names.
+
+**Follow-ups:**
+
+### Q: Is a Kubernetes Secret secure?
+- A Secret is only **base64-encoded**, which is an encoding, not encryption. Anyone who can read it through the API can decode it in one command.
+
+- Real protection comes from **RBAC** (only the service's own account can read it), **encryption at rest** in etcd, and often an **external secret store** like HashiCorp Vault or a cloud secret manager, synced in by the **External Secrets Operator**.
+
+---
+
+### Q: What is Spring Cloud Kubernetes, and when would you use it?
+- It implements Spring Cloud's interfaces on top of the **Kubernetes API**. `DiscoveryClient` lists Service endpoints instead of Eureka instances, and ConfigMaps and Secrets become **property sources**, with optional **reload** when they change.
+
+- It's useful for **migrating** an existing Spring Cloud system to Kubernetes without changing code, or when you need **per-request client-side load balancing**. The downside is that the app now needs **permissions to read the Kubernetes API**.
+
+---
+
+### Q: Does Kubernetes replace Resilience4j and circuit breakers?
+- **No.** Kubernetes restarts **dead** pods and removes **unready** ones from the Service, but it doesn't stop one service from waiting on a **slow** dependency.
+
+- Timeouts, retries and circuit breakers are still needed, either in the app with **Resilience4j** or in a **service mesh**, which can do retries, timeouts and outlier detection for every service without code.
+
+---
+
+### Q: Which is better on Kubernetes: Eureka or Kubernetes Services?
+- For services that all run inside the cluster, **Kubernetes Services**: they're built in, always up to date with pod health, and need no extra server or client library.
+
+- **Eureka** makes sense when services **outside the cluster** (VMs, another data center) must find each other too, or when you rely on Spring Cloud LoadBalancer features like **per-request balancing** or zone preference.

@@ -332,7 +332,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 - [x] ⭐ **4.** Spring Cloud Gateway — routes, predicates, filters, rate limiting, auth; API Gateway vs Backend-for-Frontend
 - [x] **5.** OpenFeign vs HTTP interface clients
 - [x] **6.** Distributed tracing — Micrometer Tracing + Zipkin / OpenTelemetry; centralized logging, correlation IDs
-- [ ] **7.** On Kubernetes: Eureka/Config Server vs K8s Services/ConfigMaps/Secrets
+- [x] **7.** On Kubernetes: Eureka/Config Server vs K8s Services/ConfigMaps/Secrets
 
 ---
 
