@@ -43,7 +43,16 @@ management:
       enabled: true
     java:
       enabled: true
+  tracing:
+    sampling:
+      probability: 1.0                    # local dev: trace every request (default 0.1)
+    export:
+      zipkin:
+        endpoint: http://localhost:9411/api/v2/spans
+  observations:
+    enable:
+      "[spring.security]": false          # no span per security filter: keeps traces readable
 
 logging:
   pattern:
-    level: "%5p [rid=%X{requestId:-}]"
+    level: "%5p [rid=%X{requestId:-}]"    # Boot adds [traceId-spanId] after this by itself once tracing is on

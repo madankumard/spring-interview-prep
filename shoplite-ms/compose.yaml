@@ -27,6 +27,11 @@ services:
       timeout: 3s
       retries: 10
 
+  zipkin:
+    image: openzipkin/zipkin:3
+    ports:
+      - "9411:9411"          # UI + span intake (POST /api/v2/spans)
+
 volumes:
   pgdata:
     name: shoplite-ms-pgdata

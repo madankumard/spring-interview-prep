@@ -16,7 +16,9 @@ import java.io.IOException;
 import java.util.UUID;
 
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+// after Boot's ServerHttpObservationFilter (HIGHEST_PRECEDENCE + 1): the span exists, so "Filter start/end"
+// carry the trace ID; still long before Spring Security (-100)
+@Order(Ordered.HIGHEST_PRECEDENCE + 2)
 public class RequestIdFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RequestIdFilter.class);

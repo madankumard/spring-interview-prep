@@ -1,4 +1,6 @@
 spring:
+  reactor:
+    context-propagation: auto     # WebFlux hops threads: puts traceId/spanId into the MDC for every log line
   cloud:
     gateway:
       server:

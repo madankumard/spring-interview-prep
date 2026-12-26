@@ -99,10 +99,11 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   edits show up without a commit and it never touches the working repo. `config-repo/application.yaml`
   holds what every service shares (probes, graceful shutdown, JPA defaults, log pattern);
   `<service>.yaml` holds the rest. Each service keeps only port, name and `spring.config.import`
-  locally, and fails to start without config-server. No Spring Cloud Bus (no broker): refresh per
+  locally, and fails to start without config-server. With `fail-fast` + `spring.cloud.config.retry` (local
+  `application.yaml`, ~1.5 min of retries), all six apps can be started together (IntelliJ Compound run configuration). No Spring Cloud Bus (no broker): refresh per
   instance with `POST /actuator/refresh` (ops token).
 - **Discovery (M7):** discovery-server (Eureka, 8761, HTTP Basic `eureka-client`) has its own local
-  config (no config-server), so it starts without other dependencies. Client settings live in
+  config (no config-server), so it starts without other dependencies. It runs standalone: `eureka.instance.hostname: localhost` and `defaultZone` pointing to itself, so it skips itself as a peer (otherwise it replicates every heartbeat to `localhost:8761` without credentials and logs 401s). Client settings live in
   `config-repo/application.yaml` with fast dev timings (5s heartbeat/fetch, 15s lease, self-preservation
   off). order-service pins `spring.http.clients.imperative.factory: jdk`, because the Eureka client brings
   Apache HttpClient 5 and `ConnectFailurePredicate` matches the JDK connect exceptions.
@@ -125,6 +126,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   401/403 bodies. `/actuator/gateway/routes` needs `management.endpoint.gateway.access: read-only` (off by default).
   TokenRelay (gateway as OAuth2 client / BFF) and mTLS: out of scope, see §8. Start order: config-server, discovery-server, auth,
   product, order, gateway.
+- **Tracing (M9):** `spring-boot-starter-zipkin` (Brave bridge + Zipkin reporter) in auth, product, order and gateway; config-server and discovery-server are not traced. Shared settings in `config-repo/application.yaml`: sampling 1.0, endpoint `http://localhost:9411/api/v2/spans`, Spring Security observations off (`management.observations.enable`). W3C `traceparent` propagation (default). product- and order-service drop HTTP client observations without a parent (`ObservationPredicate`), because Eureka heartbeats use Boot's instrumented `RestClient.Builder` and would add a trace every 5s. order-service: `spring.task.execution.propagate-context: true` (the `@Async` listener keeps the trace; Boot combines it with the security `TaskDecorator`). gateway: `spring.reactor.context-propagation: auto`, and `RequestIdWebFilter` tags the server span `request.id`, so a client's `X-Request-Id` finds its trace in Zipkin. The servlet `RequestIdFilter` runs at `HIGHEST_PRECEDENCE + 2`, after Boot's `ServerHttpObservationFilter` (+1), so its log lines carry the trace ID. `X-Request-Id` stays as the client-facing correlation ID next to the trace ID.
 - **Known gap until M10:** a declined payment rolls back the order locally, but the stock
   reserved in product-service stays reserved.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
@@ -166,7 +168,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
 shoplite-ms/
 ├── pom.xml                 parent (Boot 4.2.1, Spring Cloud 2026.0.1 BOM, Java 25)
 │                           Cloud 2026.0.x is built on Boot 4.2; the monolith stays on 4.1.2
-├── compose.yaml            postgres, redis (product cache M4b + gateway rate limit M8), zipkin later
+├── compose.yaml            postgres, redis (product cache M4b + gateway rate limit M8), zipkin (M9)
 ├── docker/postgres/init.sql   creates auth_db, product_db, order_db + users
 ├── secrets/jwt/            key pair (auth-service only needs the private key)
 ├── auth-service/

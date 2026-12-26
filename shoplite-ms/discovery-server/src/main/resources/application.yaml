@@ -10,9 +10,14 @@ spring:
       password: eureka-pass
 
 eureka:
+  instance:
+    hostname: localhost           # its own name: the peer URL below then points to itself and is skipped
   client:
     register-with-eureka: false   # this IS the registry: don't register with yourself
     fetch-registry: false
+    service-url:
+      # the peer list: standalone = only itself, so no replication (a real cluster lists the other servers here)
+      defaultZone: http://${eureka.instance.hostname}:${server.port}/eureka/
   server:
     enable-self-preservation: false     # local dev only: with 3 instances, one stop looks like a network split
     eviction-interval-timer-in-ms: 5000          # local dev: remove expired instances every 5s (default 60s)

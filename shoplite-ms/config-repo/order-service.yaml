@@ -1,4 +1,7 @@
 spring:
+  task:
+    execution:
+      propagate-context: true   # adds ContextPropagatingTaskDecorator; Boot combines it with the security TaskDecorator
   datasource:
     url: jdbc:postgresql://localhost:5433/order_db?reWriteBatchedInserts=true&ApplicationName=order-service
     username: order_user

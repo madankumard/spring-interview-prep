@@ -10,3 +10,10 @@ spring:
     config:
       username: config-client
       password: config-pass
+      fail-fast: true        # needed for retry: without it there is no retry
+      retry:
+        enabled: true        # started together with config-server: keep trying instead of exiting
+        initial-interval: 1000
+        multiplier: 1.5
+        max-interval: 5000
+        max-attempts: 20     # ~1.5 min, then the service still refuses to start
