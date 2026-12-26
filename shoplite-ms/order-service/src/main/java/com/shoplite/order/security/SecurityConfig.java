@@ -69,10 +69,18 @@ public class SecurityConfig {
 
     @Bean
     @Order(3)
-    SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http,
+                                                   RestAuthenticationEntryPoint authenticationEntryPoint,
+                                                   RestAccessDeniedHandler accessDeniedHandler) throws Exception {
         http.authorizeHttpRequests(auth -> auth
-                .requestMatchers("/error", "/favicon.ico").permitAll()
-                .anyRequest().denyAll());
+                        .requestMatchers("/error", "/favicon.ico").permitAll()
+                        .anyRequest().denyAll())
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
+                // STATELESS also means no saved request: a denied call doesn't create a JSESSIONID
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .csrf(AbstractHttpConfigurer::disable);
         return http.build();
     }
 }

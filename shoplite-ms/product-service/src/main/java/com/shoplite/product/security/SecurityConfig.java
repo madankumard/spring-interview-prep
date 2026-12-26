@@ -14,7 +14,7 @@ import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * Pure resource server: no users, no login, no token issuing.
- * Tokens are issued by auth-service (the monolith until M2) and validated here with its public key.
+ * Tokens are issued by auth-service and validated here with its public key (JWKS).
  * JWT decoding, issuer/audience checks and the authorities mapping come from
  * spring.security.oauth2.resourceserver.jwt.* in application.yaml.
  */
@@ -75,10 +75,18 @@ public class SecurityConfig {
 
     @Bean
     @Order(3)
-    SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http,
+                                                   RestAuthenticationEntryPoint authenticationEntryPoint,
+                                                   RestAccessDeniedHandler accessDeniedHandler) throws Exception {
         http.authorizeHttpRequests(auth -> auth
-                .requestMatchers("/error", "/favicon.ico").permitAll()
-                .anyRequest().denyAll());
+                        .requestMatchers("/error", "/favicon.ico").permitAll()
+                        .anyRequest().denyAll())
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
+                // STATELESS also means no saved request: a denied call doesn't create a JSESSIONID
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .csrf(AbstractHttpConfigurer::disable);
         return http.build();
     }
 }
