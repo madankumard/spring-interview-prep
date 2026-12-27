@@ -21,15 +21,17 @@ import java.util.List;
 public class OrderController {
 
     private final OrderService orderService;
+    private final OrderPlacementSaga orderPlacement;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, OrderPlacementSaga orderPlacement) {
         this.orderService = orderService;
+        this.orderPlacement = orderPlacement;
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<OrderResponse> place(@Valid @RequestBody PlaceOrderRequest request)
             throws PaymentDeclinedException {
-        OrderResponse order = orderService.placeOrder(request);
+        OrderResponse order = orderPlacement.placeOrder(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(order.id())

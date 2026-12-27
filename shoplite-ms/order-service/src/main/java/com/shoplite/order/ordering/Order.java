@@ -4,9 +4,7 @@ import jakarta.persistence.*;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
+import java.util.*;
 
 import com.shoplite.order.common.Address;
 import jakarta.persistence.AttributeOverride;
@@ -26,9 +24,6 @@ import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 
 @Entity
 @Table(name = "orders")
@@ -59,6 +54,10 @@ public class Order {
     @AttributeOverride(name = "country", column = @Column(name = "shipping_country", length = 2))
     private Address shippingAddress;
 
+    // Saga state: the stock reservation in product-service this order holds (released when it's cancelled)
+    @Column(name = "reservation_id", updatable = false)
+    private UUID reservationId;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderItem> items = new ArrayList<>();
 
@@ -69,10 +68,11 @@ public class Order {
     protected Order() {
     }
 
-    public Order(String customerEmail, Address shippingAddress, PaymentMethod paymentMethod) {
+    public Order(String customerEmail, Address shippingAddress, PaymentMethod paymentMethod, UUID reservationId) {
         this.customerEmail = customerEmail;
         this.shippingAddress = shippingAddress;
         this.paymentMethod = paymentMethod;
+        this.reservationId = reservationId;
         this.status = OrderStatus.PLACED;
         this.placedAt = Instant.now();
     }
@@ -97,6 +97,13 @@ public class Order {
             throw new IllegalStateException("Order " + id + " cannot be paid in status " + status);
         }
         this.status = OrderStatus.PAID;
+    }
+
+    public void markCancelled() {
+        if (status != OrderStatus.PLACED) {
+            throw new IllegalStateException("Order " + id + " cannot be cancelled in status " + status);
+        }
+        this.status = OrderStatus.CANCELLED;
     }
 
     public BigDecimal getTotal() {
@@ -135,5 +142,9 @@ public class Order {
 
     public List<OrderNote> getNotes() {
         return Collections.unmodifiableList(notes);
+    }
+
+    public UUID getReservationId() {
+        return reservationId;
     }
 }

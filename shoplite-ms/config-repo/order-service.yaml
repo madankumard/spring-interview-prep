@@ -51,7 +51,7 @@ spring:
 shoplite:
   payment:
     sandbox:
-      decline-above: "5000.00"   # FakePaymentGateway declines bigger charges; refreshable at runtime
+      decline-above: "300.00"   # FakePaymentGateway declines bigger charges; refreshable at runtime
 
 management:
   endpoints:

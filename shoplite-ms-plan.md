@@ -127,12 +127,16 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   TokenRelay (gateway as OAuth2 client / BFF) and mTLS: out of scope, see §8. Start order: config-server, discovery-server, auth,
   product, order, gateway.
 - **Tracing (M9):** `spring-boot-starter-zipkin` (Brave bridge + Zipkin reporter) in auth, product, order and gateway; config-server and discovery-server are not traced. Shared settings in `config-repo/application.yaml`: sampling 1.0, endpoint `http://localhost:9411/api/v2/spans`, Spring Security observations off (`management.observations.enable`). W3C `traceparent` propagation (default). product- and order-service drop HTTP client observations without a parent (`ObservationPredicate`), because Eureka heartbeats use Boot's instrumented `RestClient.Builder` and would add a trace every 5s. order-service: `spring.task.execution.propagate-context: true` (the `@Async` listener keeps the trace; Boot combines it with the security `TaskDecorator`). gateway: `spring.reactor.context-propagation: auto`, and `RequestIdWebFilter` tags the server span `request.id`, so a client's `X-Request-Id` finds its trace in Zipkin. The servlet `RequestIdFilter` runs at `HIGHEST_PRECEDENCE + 2`, after Boot's `ServerHttpObservationFilter` (+1), so its log lines carry the trace ID. `X-Request-Id` stays as the client-facing correlation ID next to the trace ID.
-- **Known gap until M10:** a declined payment rolls back the order locally, but the stock
-  reserved in product-service stays reserved.
+- **Saga (M10, MS 5/6 code):** `OrderPlacementSaga` in order-service orchestrates: (1) reserve stock under a UUID
+  `reservationId` that order-service picks (`POST /api/products/reservations`, product-service records it in
+  `stock_reservations` + `stock_reservation_lines`, status `RESERVED`), (2) save the order `PLACED` with that
+  `reservation_id` (Flyway V2), (3) charge. Declined: the order is kept as `CANCELLED` (no rollback), and the
+  compensation `DELETE /api/products/reservations/{id}` puts the stock back (`RELEASED`; a second call is a no-op 204,
+  unknown id 404, same `order:create` authority). Each step is its own short transaction; none is open during a remote
+  call. A failed step 2 also releases. **Known gap until MS 7:** a failed compensation is only logged, so that stock stays
+  reserved; a gateway error other than a decline leaves the order `PLACED`.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
   gets a specific route for it in M8.
-- **Saga (orchestration)** in order-service: reserve stock, then charge the payment.
-  If the payment fails, release stock as the compensation.
 - **Security:** auth-service signs tokens with the private key. Every other service (and the gateway) is a
   resource server that validates tokens with the public key from JWKS
   (`jwk-set-uri`). TokenRelay and mTLS are out of scope (§8).

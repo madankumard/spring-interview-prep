@@ -14,7 +14,7 @@ public class OrderAuditAspect {
 
     private static final Logger log = LoggerFactory.getLogger(OrderAuditAspect.class);
 
-    @Pointcut("execution(* com.shoplite.order.ordering.OrderService.placeOrder(..))")
+    @Pointcut("execution(* com.shoplite.order.ordering.OrderPlacementSaga.placeOrder(..))")
     void placeOrder() {
     }
 

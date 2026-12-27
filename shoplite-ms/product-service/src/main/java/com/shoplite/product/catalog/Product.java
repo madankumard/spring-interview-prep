@@ -60,6 +60,13 @@ public class Product extends AuditableEntity {
         this.stockQuantity -= quantity;
     }
 
+    public void releaseStock(int quantity) {
+        if(quantity <= 0) {
+            throw new IllegalArgumentException("Released quantity must be positive");
+        }
+        this.stockQuantity += quantity;
+    }
+
     public Long getVersion() {
         return version;
     }

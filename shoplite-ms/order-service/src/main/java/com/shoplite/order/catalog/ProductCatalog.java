@@ -11,6 +11,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 
 import java.util.List;
+import java.util.UUID;
 
 /** order-service's view of the catalog: turns HTTP outcomes from product-service into domain exceptions. */
 @Component
@@ -28,10 +29,10 @@ public class ProductCatalog {
 
     @Retry(name = PRODUCT_SERVICE)
     @CircuitBreaker(name = PRODUCT_SERVICE, fallbackMethod = "reserveWhenCircuitOpen")
-    public List<ReservedProduct> reserve(List<StockReservationRequest.Line> lines) {
+    public List<ReservedProduct> reserve(UUID reservationId, List<StockReservationRequest.Line> lines) {
         try {
-            List<ReservedProduct> reserved = client.reserve(new StockReservationRequest(lines));
-            log.info("Reserved stock in product-service for {} products", reserved.size());
+            List<ReservedProduct> reserved = client.reserve(new StockReservationRequest(reservationId, lines));
+            log.info("Reserved stock in product-service for {} products as reservation {}", reserved.size(), reservationId);
             return reserved;
         } catch (HttpClientErrorException.NotFound | HttpClientErrorException.Conflict ex) {
             // a business answer from product-service (unknown product, out of stock): pass it on to the client
@@ -45,9 +46,28 @@ public class ProductCatalog {
         }
     }
 
+    /**
+     * Saga compensation: releases a reservation made by {@link #reserve}.
+     * product-service answers 204 for a reservation it already released, so calling this twice is harmless.
+     */
+    @Retry(name = PRODUCT_SERVICE)
+    @CircuitBreaker(name = PRODUCT_SERVICE)
+    public void release(UUID reservationId) {
+        try {
+            client.release(reservationId);
+            log.info("Released stock reservation {} in product-service", reservationId);
+        }catch (HttpClientErrorException.NotFound ex) {
+            // the reserve call never committed: nothing is held, so there is nothing to give back
+            log.warn("Stock reservation {} not found in product-service: nothing to release", reservationId);
+        } catch (RestClientException | IllegalStateException ex) {
+            log.warn("Releasing stock reservation {} in product-service failed: {}", reservationId, ex.getMessage());
+            throw new ProductCatalogUnavailableException(ex);
+        }
+    }
+
     // Called only for an open circuit; every other exception propagates unchanged.
     // No fake data: "pretend it's reserved" would oversell, so the order fails fast with 503.
-    private List<ReservedProduct> reserveWhenCircuitOpen(List<StockReservationRequest.Line> lines,
+    private List<ReservedProduct> reserveWhenCircuitOpen(UUID reservationId, List<StockReservationRequest.Line> lines,
                                                          CallNotPermittedException ex) {
         log.warn("Circuit '{}' is open: not calling product-service", PRODUCT_SERVICE);
         throw new ProductCatalogUnavailableException("Product catalog circuit is open", ex);

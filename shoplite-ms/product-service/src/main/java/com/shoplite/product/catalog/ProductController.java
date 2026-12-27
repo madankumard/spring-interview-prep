@@ -23,6 +23,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping(path = "/api/products",
@@ -30,9 +31,11 @@ import java.util.List;
 public class ProductController {
 
     private final ProductService productService;
+    private final StockReservationService reservations;
 
-    public ProductController(ProductService productService) {
+    public ProductController(ProductService productService, StockReservationService reservations) {
         this.productService = productService;
+        this.reservations = reservations;
     }
 
     @GetMapping("/{id}/price")
@@ -107,7 +110,15 @@ public class ProductController {
     // called by order-service when an order is placed (token relayed from the customer: needs order:create)
     @PostMapping(path = "/reservations", consumes = MediaType.APPLICATION_JSON_VALUE)
     public List<ReservedProduct> reserve(@Valid @RequestBody StockReservationRequest request) {
-        return productService.reserveStock(request.items());
+        return reservations.reserve(request.reservationId(), request.items());
+    }
+
+    // Saga compensation from order-service: puts the reserved stock back (204 also when it was already released)
+    @DeleteMapping("/reservations/{reservationId}")
+    public ResponseEntity<Void> release(@PathVariable UUID reservationId) {
+        return reservations.release(reservationId)
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.notFound().build();
     }
 
     @PostMapping(path = "/{id}/restock", consumes = MediaType.APPLICATION_JSON_VALUE)
