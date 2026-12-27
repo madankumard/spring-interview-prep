@@ -338,6 +338,34 @@ void onStockFailed(Long orderId)      { saga.step(orderId, COMPENSATING);  payme
 
 - **Orchestration** fits when there are **many steps, branches, timeouts or complex compensations**, because the whole flow lives in one place. Workflow engines such as **Temporal** or **Camunda** are often used for this in bigger systems.
 
+---
+
+### Q: Why does the orchestrator choose the reservation ID, not product-service?
+- If product-service generated the ID and its response got lost in a **timeout**, order-service would never learn which reservation to release. When the **caller picks the ID** (a UUID) before the call, it can always name that reservation later.
+
+- The same ID becomes the **idempotency key** later: a retried reserve with the same ID can be recognized as a duplicate instead of reserving twice.
+
+---
+
+### Q: Why isn't the whole Saga one @Transactional method?
+- A transaction around the whole flow would hold a **database connection and row locks** while waiting for product-service and the payment gateway. And it still couldn't undo product-service's commit: a local rollback only hides the order, while the stock stays reserved.
+
+- So the orchestrator itself has **no transaction**, and each step is a **short local transaction** of its own, like "save the order as PLACED" or "mark it CANCELLED".
+
+---
+
+### Q: Why keep a declined order as CANCELLED instead of rolling it back?
+- The order row **is the Saga's state**: it records which reservation it holds and how the process ended. After a rollback there's no trace of the attempt, so nothing could finish or check the compensation later.
+
+- Support and the customer can also see what happened, and the recorded payment attempt points to an order that really exists.
+
+---
+
+### Q: What does the compensation look like, and what if it fails?
+- It is a **semantic undo**: releasing the reservation adds the stock back and marks the reservation `RELEASED`. Releasing it a second time changes nothing, so stock is never given back twice.
+
+- If product-service is down at that moment, a direct call just fails and the stock **leaks**. That's why compensations are sent through the **Transactional Outbox** (MS 7) and retried until they succeed.
+
 ## MS 7 — Transactional Outbox
 
 **Answer:**
