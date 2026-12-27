@@ -89,9 +89,10 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   in one product-service transaction and returns the name + price snapshot. order-service
   relays the caller's JWT, and the endpoint requires `order:create`.
 - **Resilience (M4):** order-service wraps the reservation call in circuit breaker + retry
-  `productService`. 404/409 are business answers and don't count as failures. Retry happens
-  only on connection failures, because `POST /reservations` is not idempotent (a retried read
-  timeout could reserve twice). An open circuit returns 503 with `Retry-After`; there is no fake fallback.
+  `productService`. 404/409 are business answers and don't count as failures. Retry happened
+  only on connection failures while `POST /reservations` was not idempotent; since MS 8 it also covers read
+  timeouts and 5xx (`RetryableCatalogFailurePredicate`), never an open circuit. An open circuit returns 503 with
+  `Retry-After`; there is no fake fallback.
 - **Caching (M4b):** product-service caches `GET /api/products/{id}` in Redis (`ProductDetails` record as
   JSON, TTL 10m). Every write evicts after commit (transaction-aware cache), and Redis errors fall
   through to the database. The reservation itself always reads the locked DB row, never the cache.
@@ -106,7 +107,7 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   config (no config-server), so it starts without other dependencies. It runs standalone: `eureka.instance.hostname: localhost` and `defaultZone` pointing to itself, so it skips itself as a peer (otherwise it replicates every heartbeat to `localhost:8761` without credentials and logs 401s). Client settings live in
   `config-repo/application.yaml` with fast dev timings (5s heartbeat/fetch, 15s lease, self-preservation
   off). order-service pins `spring.http.clients.imperative.factory: jdk`, because the Eureka client brings
-  Apache HttpClient 5 and `ConnectFailurePredicate` matches the JDK connect exceptions.
+  Apache HttpClient 5, which Boot would pick instead.
   Start order: config-server, discovery-server, auth, product, order.
 - **Gateway (M8):** reactive Spring Cloud Gateway (`spring-cloud-starter-gateway-server-webflux`, properties under
   `spring.cloud.gateway.server.webflux`), routes in `config-repo/gateway.yaml` (refreshable). Routes: `product-sales`
@@ -143,6 +144,12 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   login with HTTP Basic through the `auth-service` HTTP service group, token cached until 30s before expiry.
   product-service now requires `stock:release` for the release. Scheduled-task observations are off; the relay opens a
   `shoplite.outbox.relay` observation only per sent event. Sent rows are not cleaned up yet.
+- **Idempotent reserve (M10, MS 8 code):** the reservation ID is the idempotency key. `StockReservationService.reserve`
+  looks it up first: same lines → returns the reservation again (names and prices re-read), stock unchanged; other lines
+  or already `RELEASED` → 409 `reservation-conflict`. Two concurrent calls with one ID: the primary key rejects the
+  second insert, its transaction (stock included) rolls back, and `ProductController` runs it once more as a replay.
+  order-service's retry now covers timeouts and 5xx. Still open: when all retries of step 1 fail but the reservation
+  did commit, nothing releases it (no order row, and an immediate release can run before the slow reserve commits).
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
   gets a specific route for it in M8.
 - **Security:** auth-service signs tokens with the private key. Every other service (and the gateway) is a

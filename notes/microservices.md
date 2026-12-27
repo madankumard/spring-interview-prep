@@ -509,6 +509,34 @@ public void onOrderPaid(OrderPaidEvent event) {
 
 - The extension **PACELC** adds this: if there is a Partition, choose A or C; **Else**, choose between **Latency** and **Consistency**, because waiting for all copies to agree makes every request slower.
 
+---
+
+### Q: How do you make a REST command idempotent without a processed-messages table?
+- Let the **caller choose the ID** of the thing it creates and send it in the request. In ShopLite, order-service picks the **reservation ID** (a UUID) before it calls `POST /api/products/reservations`, and sends the same ID again on every retry.
+
+- The receiver's own row is then the record of "already done": product-service first looks up the reservation by that ID, and if it exists it **returns the first result again** and takes no stock. The **primary key** on `stock_reservations.id` is the hard guarantee behind that check.
+
+---
+
+### Q: What happens when the retry arrives while the first call is still running?
+- Both calls look up the ID, both find nothing, and both try to insert it. The **unique primary key** lets only the first insert commit, so the second one fails with a **duplicate key** error, and its whole transaction rolls back, **stock change included**.
+
+- product-service then runs the call once more, finds the committed reservation, and returns it. The caller just sees a normal answer, and the stock was taken exactly once.
+
+---
+
+### Q: What if the same key comes back with a different request?
+- Then it is not a retry but a **reused key**, usually a bug in the caller. Returning the old result would hide that bug, and doing the new work would break the "one key, one effect" promise.
+
+- So the receiver compares the request with what it stored and answers **409 Conflict** when they differ. ShopLite does the same when a reservation that was already **released** is requested again.
+
+---
+
+### Q: Why does an idempotent receiver let the caller retry more?
+- Without it, a **read timeout** is unsafe to retry: the first call may have committed, and a second one would reserve the stock twice. So order-service used to retry only when the **connection failed**, which means the request never arrived.
+
+- With an idempotent reserve, a retry after a timeout or a **5xx** just returns the first result. Only an **open circuit** is still not retried, because the breaker rejects the call without trying.
+
 ## MS 9 — CQRS and event sourcing basics
 
 **Answer:**
