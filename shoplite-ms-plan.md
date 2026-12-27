@@ -133,8 +133,16 @@ order-service ──outbox relay (scheduled)──► product-service   (MS 7/8 
   `reservation_id` (Flyway V2), (3) charge. Declined: the order is kept as `CANCELLED` (no rollback), and the
   compensation `DELETE /api/products/reservations/{id}` puts the stock back (`RELEASED`; a second call is a no-op 204,
   unknown id 404, same `order:create` authority). Each step is its own short transaction; none is open during a remote
-  call. A failed step 2 also releases. **Known gap until MS 7:** a failed compensation is only logged, so that stock stays
-  reserved; a gateway error other than a decline leaves the order `PLACED`.
+  call. A failed step 2 releases directly (no order row to attach an outbox event to). A gateway error other than a
+  decline leaves the order `PLACED` (no sweeper yet).
+- **Outbox (M10, MS 7 code):** `markCancelled` writes `CANCELLED` and an `outbox_events` row (`STOCK_RELEASE_REQUESTED`,
+  order + reservation ID) in one transaction (Flyway V3). `OutboxRelay` (`@Scheduled`, every 20s, batch 10) locks due rows
+  with `FOR UPDATE SKIP LOCKED`, sends `DELETE /api/products/reservations/{id}`, and sets `sent_at`; a failure bumps
+  `attempts`, stores `last_error` and backs off 2s → 60s, error log from attempt 10. The relay has no user, so it sends
+  order-service's own token: machine account `order-service` (role `SERVICE` → `stock:release`, auth-service V3),
+  login with HTTP Basic through the `auth-service` HTTP service group, token cached until 30s before expiry.
+  product-service now requires `stock:release` for the release. Scheduled-task observations are off; the relay opens a
+  `shoplite.outbox.relay` observation only per sent event. Sent rows are not cleaned up yet.
 - `GET /api/products/{id}/sales` lives in order-service (it reads order items); the gateway
   gets a specific route for it in M8.
 - **Security:** auth-service signs tokens with the private key. Every other service (and the gateway) is a

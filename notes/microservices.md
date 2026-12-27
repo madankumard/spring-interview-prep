@@ -437,6 +437,27 @@ public void relay() {
 
 - If the same message arrives again, the event ID is already there, so the consumer **skips it**. This makes the consumer idempotent and gives effectively **exactly-once processing** on top of at-least-once delivery.
 
+---
+
+### Q: Can the outbox be used without a message broker?
+- Yes. The outbox row doesn't have to become a Kafka message: it can be a **command for another service**, and the relay sends it as a **REST call**. In ShopLite, "mark the order CANCELLED" and "release the stock in product-service" are the dual write, so the cancel and a `STOCK_RELEASE_REQUESTED` row commit in **one transaction**.
+
+- The guarantees stay the same: the request survives a crash or an outage of product-service, and it is delivered **at least once**, so the receiver must be idempotent.
+
+---
+
+### Q: What does the relay do when the other service is down for a long time?
+- Each failed send increases an **attempts** counter, stores the **last error**, and moves **next attempt** forward with **exponential backoff** (2s, 4s, 8s … up to a cap). The row is never dropped, and a long outage costs one call per minute instead of one per relay run.
+
+- After a number of attempts the relay logs at **error level** (or raises an alert), so a person notices a request that will never succeed, like one for data that no longer exists.
+
+---
+
+### Q: Whose token does the relay send?
+- The relay runs on a **scheduler thread**, long after the customer's request has ended, so there is no user token to relay. It logs in as the **service itself** (a machine account) and caches that token until shortly before it expires.
+
+- The service account gets only the permission it needs, like `stock:release`, so a customer token can't release stock and the service token can't do anything else. With a standard OAuth2 server, this is the **client credentials** grant.
+
 ## MS 8 — Eventual consistency, CAP theorem, idempotent consumers
 
 **Answer:**
