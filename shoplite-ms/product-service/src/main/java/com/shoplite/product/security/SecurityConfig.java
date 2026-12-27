@@ -53,8 +53,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
                         // stock reservations: called by order-service with the customer's relayed token
                         .requestMatchers(HttpMethod.POST, "/api/products/reservations").hasAuthority("order:create")
-                        // Saga compensation: same caller, same authority (must come before the DELETE product rule)
-                        .requestMatchers(HttpMethod.DELETE, "/api/products/reservations/*").hasAuthority("order:create")
+                        // Saga compensation, sent by order-service's outbox relay with its own service token
+                        // (must come before the DELETE product rule)
+                        .requestMatchers(HttpMethod.DELETE, "/api/products/reservations/*").hasAuthority("stock:release")
                         // reviews: narrower than the product-write rule below, so it must come first
                         .requestMatchers(HttpMethod.POST, "/api/products/*/reviews").hasAuthority("review:create")
                         // catalog writes: admins only

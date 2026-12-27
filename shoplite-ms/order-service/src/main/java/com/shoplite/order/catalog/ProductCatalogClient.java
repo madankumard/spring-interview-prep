@@ -1,7 +1,9 @@
 package com.shoplite.order.catalog;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.service.annotation.DeleteExchange;
 import org.springframework.web.service.annotation.HttpExchange;
 import org.springframework.web.service.annotation.PostExchange;
@@ -16,6 +18,8 @@ public interface ProductCatalogClient {
     @PostExchange("/reservations")
     List<ReservedProduct> reserve(@RequestBody StockReservationRequest request);
 
+    // explicit Authorization: the release is sent with order-service's own token, never a customer's
     @DeleteExchange("/reservations/{reservationId}")
-    void release(@PathVariable UUID reservationId);
+    void release(@PathVariable UUID reservationId,
+                 @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization);
 }

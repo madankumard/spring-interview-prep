@@ -1,5 +1,6 @@
 package com.shoplite.order.catalog;
 
+import com.shoplite.order.serviceauth.ServiceTokenProvider;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
@@ -22,9 +23,11 @@ public class ProductCatalog {
     private static final String PRODUCT_SERVICE = "productService";
 
     private final ProductCatalogClient client;
+    private final ServiceTokenProvider serviceTokens;
 
-    public ProductCatalog(ProductCatalogClient client) {
+    public ProductCatalog(ProductCatalogClient client, ServiceTokenProvider serviceTokens) {
         this.client = client;
+        this.serviceTokens = serviceTokens;
     }
 
     @Retry(name = PRODUCT_SERVICE)
@@ -53,12 +56,18 @@ public class ProductCatalog {
     @Retry(name = PRODUCT_SERVICE)
     @CircuitBreaker(name = PRODUCT_SERVICE)
     public void release(UUID reservationId) {
+        // outside the try: an auth-service failure must not count against the productService circuit
+        String authorization = "Bearer " + serviceTokens.accessToken();
         try {
-            client.release(reservationId);
+            client.release(reservationId, authorization);
             log.info("Released stock reservation {} in product-service", reservationId);
-        }catch (HttpClientErrorException.NotFound ex) {
+        } catch (HttpClientErrorException.NotFound ex) {
             // the reserve call never committed: nothing is held, so there is nothing to give back
             log.warn("Stock reservation {} not found in product-service: nothing to release", reservationId);
+        } catch (HttpClientErrorException.Unauthorized ex) {
+            // expired or rejected token: drop it, so the next attempt logs in again
+            serviceTokens.invalidate();
+            throw new ProductCatalogUnavailableException(ex);
         } catch (RestClientException | IllegalStateException ex) {
             log.warn("Releasing stock reservation {} in product-service failed: {}", reservationId, ex.getMessage());
             throw new ProductCatalogUnavailableException(ex);

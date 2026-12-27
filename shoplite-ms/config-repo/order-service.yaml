@@ -37,6 +37,11 @@ spring:
         base-url: lb://product-service
         connect-timeout: 2s
         read-timeout: 3s
+      auth-service:
+        # the outbox relay logs in here as order-service's machine account
+        base-url: lb://auth-service
+        connect-timeout: 2s
+        read-timeout: 3s
   security:
     oauth2:
       resourceserver:
@@ -52,6 +57,13 @@ shoplite:
   payment:
     sandbox:
       decline-above: "300.00"   # FakePaymentGateway declines bigger charges; refreshable at runtime
+  service-auth:
+    username: order-service
+    password: order-service-pass   # dev only: in production this comes from a secret store / env variable
+  outbox:
+    relay:
+      fixed-delay: 20s     # pause between two relay runs
+      batch-size: 10      # rows locked and sent per run
 
 management:
   endpoints:
@@ -61,6 +73,9 @@ management:
   health:
     circuitbreakers:
       enabled: true
+  observations:
+    enable:
+      "[tasks.scheduled]": false   # no span for every empty relay run; OutboxRelay opens one per sent event
 
 info:
   app:

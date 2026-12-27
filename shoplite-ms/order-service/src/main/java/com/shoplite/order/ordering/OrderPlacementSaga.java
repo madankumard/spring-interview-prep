@@ -20,7 +20,7 @@ import java.util.UUID;
  * <ol>
  *   <li>reserve stock in product-service: compensation = release the reservation</li>
  *   <li>save the order as PLACED (order-service)</li>
- *   <li>charge the payment: approved = PAID; declined = CANCELLED, then compensate step 1</li>
+ *   <li>charge the payment: approved = PAID; declined = CANCELLED + compensation queued in the outbox</li>
  * </ol>
  */
 @Service
@@ -54,6 +54,7 @@ public class OrderPlacementSaga {
                 .toList());
 
         // step 2 (order-service transaction): if it fails, step 1 is already committed and must be undone
+        // There is no order row to queue an outbox event with, so the release is tried once, directly.
         Order order;
         try{
             order = orderService.createPlacedOrder(request, reservationId, reserved);
@@ -70,10 +71,9 @@ public class OrderPlacementSaga {
             receipt = paymentGateway.charge(reference, order.getTotal());
         }catch (PaymentDeclinedException ex){
              paymentAttempts.recordDeclined(reference, order.getTotal(), ex.getMessage());
+            // CANCELLED + outbox row in one transaction; OutboxRelay sends the release and retries until it works
              orderService.markCancelled(order.getId());
-            log.warn("Order {} payment declined: order cancelled, compensating reservation {}",
-                    order.getId(), reservationId);
-            releaseStock(reservationId);
+            log.warn("Order {} payment declined: order cancelled, stock release queued in the outbox", order.getId());
             throw ex;
         }
         paymentAttempts.recordApproved(reference, order.getTotal(), receipt);
@@ -86,29 +86,9 @@ public class OrderPlacementSaga {
         try {
             productCatalog.release(reservationId);
         }catch (RuntimeException ex){
-            // KNOWN GAP until MS 7: nothing retries a failed compensation, so this stock stays reserved
+            // only for a failed step 2: nothing retries this one, so the stock stays reserved until fixed by hand
             log.error("Compensation FAILED: stock reservation {} is still held in product-service: {}",
                     reservationId, ex.getMessage());
         }
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

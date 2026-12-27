@@ -1,6 +1,8 @@
 package com.shoplite.order.ordering;
 
 import com.shoplite.order.catalog.ReservedProduct;
+import com.shoplite.order.outbox.OutboxEvent;
+import com.shoplite.order.outbox.OutboxEventRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -10,6 +12,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -21,11 +24,15 @@ public class OrderService {
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private final OrderRepository orderRepository;
+    private final OutboxEventRepository outboxEventRepository;
     private final ApplicationEventPublisher events;
+    private final Clock clock;
 
-    public OrderService(OrderRepository orderRepository, ApplicationEventPublisher events) {
+    public OrderService(OrderRepository orderRepository, OutboxEventRepository outboxEventRepository, ApplicationEventPublisher events, Clock clock) {
         this.orderRepository = orderRepository;
+        this.outboxEventRepository = outboxEventRepository;
         this.events = events;
+        this.clock = clock;
     }
 
     /** Saga step 2: stores the order as PLACED, with the name + price snapshot product-service returned. */
@@ -60,12 +67,16 @@ public class OrderService {
         return OrderResponse.from(order);
     }
 
-    /** Saga step 3, declined: the order stays as a CANCELLED record instead of being rolled back. */
+    /**
+     * Saga step 3, declined: the order stays as a CANCELLED record, and the compensation (release the stock)
+     * is written to the outbox in the SAME transaction: both commit or neither, so it can't get lost.
+     */
     @Transactional
     public void markCancelled(Long orderId) {
         Order order = orderRepository.findById(orderId).orElseThrow();
         order.markCancelled();
-        log.info("Cancelled order {}", orderId);
+        outboxEventRepository.save(OutboxEvent.stockReleaseRequested(order.getId(), order.getReservationId(), clock.instant()));
+        log.info("Cancelled order {}: release of reservation {} queued in the outbox", orderId, order.getReservationId());
     }
 
     public Optional<OrderResponse> findOrder(Long id) {

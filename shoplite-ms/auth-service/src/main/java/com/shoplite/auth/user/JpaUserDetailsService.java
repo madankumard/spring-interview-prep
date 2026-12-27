@@ -18,7 +18,9 @@ public class JpaUserDetailsService implements UserDetailsService, UserDetailsPas
 
     private static final Map<String, Set<String>> PERMISSIONS_BY_ROLE = Map.of(
             "USER",Set.of("order:create", "review:create"),
-            "ADMIN", Set.of("product:write","order:cancel","payment:read"));
+            "ADMIN", Set.of("product:write","order:cancel","payment:read"),
+            // machine accounts (order-service's outbox relay): only what the service-to-service calls need
+            "SERVICE", Set.of("stock:release"));
 
     private final AppUserRepository appUserRepository;
     private final Clock clock;
