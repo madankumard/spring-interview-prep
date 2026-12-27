@@ -99,10 +99,10 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 - [ ] Spring Cloud Gateway (8080) in front: routes, rate limiting → Cloud 4
 - [ ] Auth at the gateway + TokenRelay to the services → MS 12 (notes only; Keycloak TokenRelay + mTLS = separate project, see `shoplite-ms-plan.md` §8)
 - [ ] Micrometer Tracing + Zipkin; trace ID in every log line → Cloud 6
-- [ ] Coding revisit of MS questions that need several services (ask as `MS N code`):
-  - [ ] Saga (orchestration over REST): order-service reserves stock in product-service, cancels the reservation when payment fails → MS 5, 6
-  - [ ] Transactional Outbox: order-service writes an event row in the same transaction; a scheduled relay sends it to product-service → MS 7
-  - [ ] Idempotent consumer: product-service ignores a duplicate event/request (processed-event table or idempotency key) → MS 8
+- [x] Coding revisit of MS questions that need several services (ask as `MS N code`):
+  - [x] Saga (orchestration over REST): order-service reserves stock in product-service, cancels the reservation when payment fails → MS 5, 6
+  - [x] Transactional Outbox: order-service writes an event row in the same transaction; a scheduled relay sends it to product-service → MS 7
+  - [x] Idempotent consumer: product-service ignores a duplicate event/request (processed-event table or idempotency key) → MS 8
 - [ ] docker-compose for everything
 - [ ] Contract test between order-service and product-service → Test 11
 - [ ] (Optional) inventory-service as a third service
