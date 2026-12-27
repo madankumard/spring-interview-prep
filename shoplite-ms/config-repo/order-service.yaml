@@ -29,8 +29,7 @@ spring:
   http:
     clients:
       imperative:
-        factory: jdk   # pin the JDK HttpClient: the Eureka client brings Apache HttpClient 5, which Boot would pick instead,
-                       # and ConnectFailurePredicate matches the JDK's connect exceptions
+        factory: jdk   # pin the JDK HttpClient: the Eureka client brings Apache HttpClient 5, which Boot would pick instead
     serviceclient:
       product-service:
         # lb:// = ask Eureka for a product-service instance on every call (Spring Cloud LoadBalancer, round robin)
@@ -56,7 +55,7 @@ spring:
 shoplite:
   payment:
     sandbox:
-      decline-above: "300.00"   # FakePaymentGateway declines bigger charges; refreshable at runtime
+      decline-above: "5000.00"   # FakePaymentGateway declines bigger charges; refreshable at runtime
   service-auth:
     username: order-service
     password: order-service-pass   # dev only: in production this comes from a secret store / env variable
@@ -107,8 +106,8 @@ resilience4j:
         wait-duration: 300ms
         enable-exponential-backoff: true
         exponential-backoff-multiplier: 2
-        # POST /reservations is not idempotent: retry only when the request never reached product-service
-        retry-exception-predicate: com.shoplite.order.catalog.ConnectFailurePredicate
+        # reserve and release are idempotent (keyed by the reservation id): retry timeouts and 5xx too
+        retry-exception-predicate: com.shoplite.order.catalog.RetryableCatalogFailurePredicate
 
 logging:
   level:

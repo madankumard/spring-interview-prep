@@ -44,12 +44,19 @@ public class StockReservationService {
      * Reserves stock for all lines of one order in ONE local transaction: either every line is
      * decremented and the reservation is recorded, or nothing is (OutOfStockException / ProductNotFoundException).
      * Rows are locked in id order so two concurrent orders can't deadlock each other.
+     * Idempotent: a retry with the same reservation id returns the first result and takes no stock.
      */
     @Transactional
     public List<ReservedProduct> reserve(UUID reservationId, List<StockReservationRequest.Line> lines) {
         Map<Long, Integer> quantityByProduct = lines.stream()
                 .collect(Collectors.toMap(StockReservationRequest.Line::productId,
                         StockReservationRequest.Line::quantity, Integer::sum, TreeMap::new));
+
+        // the reservation id is the idempotency key: order-service retries a timed-out call with the same id
+        Optional<StockReservation> existing = reservationRepository.findById(reservationId);
+        if (existing.isPresent()) {
+            return replay(existing.get(), quantityByProduct);
+        }
 
         List<ReservedProduct> reserved = new ArrayList<>();
         quantityByProduct.forEach((productId, quantity) -> {
@@ -64,6 +71,24 @@ public class StockReservationService {
         quantityByProduct.keySet().forEach(productsCache::evict);
         log.info("Reserved stock {} as reservation {}", quantityByProduct, reservationId);
         return reserved;
+    }
+
+    private List<ReservedProduct> replay(StockReservation reservation, Map<Long, Integer> quantityByProduct) {
+        if (!reservation.hasSameLines(quantityByProduct)) {
+            throw new ReservationConflictException(reservation.getId(),
+                    "Reservation " + reservation.getId() + " already exists with different items");
+        }
+        if (reservation.getStatus() == StockReservation.Status.RELEASED) {
+            throw new ReservationConflictException(reservation.getId(),
+                    "Reservation " + reservation.getId() + " was already released");
+        }
+        log.info("Reservation {} already exists: returning it again, stock unchanged", reservation.getId());
+        // same shape as the first answer; name and price are read again (a change in between shows up here)
+        return reservation.getLines().stream()
+                .map(line -> productRepository.findById(line.productId())
+                        .map(ReservedProduct::from)
+                        .orElseThrow(() -> new ProductNotFoundException(line.productId())))
+                .toList();
     }
 
     /**

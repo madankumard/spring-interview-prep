@@ -55,6 +55,15 @@ public class StockReservation implements Persistable<UUID> {
         return true;
     }
 
+    /** true when this reservation holds exactly these quantities: a retry of the same request, not a reused id */
+    public boolean hasSameLines(Map<Long, Integer> quantityByProduct) {
+        List<ReservationLine> requested = quantityByProduct.entrySet().stream()
+                .map(entry -> new ReservationLine(entry.getKey(), entry.getValue()))
+                .toList();
+        // copy first: Hibernate's PersistentBag.equals compares references, not elements
+        return List.copyOf(lines).equals(requested);
+    }
+
     @PostLoad
     @PostPersist
     void markNotNew() {

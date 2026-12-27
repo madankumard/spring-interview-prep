@@ -2,6 +2,7 @@ package com.shoplite.product.web;
 
 import com.shoplite.product.catalog.OutOfStockException;
 import com.shoplite.product.catalog.ProductNotFoundException;
+import com.shoplite.product.catalog.ReservationConflictException;
 import com.shoplite.product.pricing.ExchangeRateUnavailableException;
 import com.shoplite.product.pricing.UnsupportedCurrencyException;
 import org.jspecify.annotations.Nullable;
@@ -43,6 +44,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setProperty("productId", ex.getProductId());
         problem.setProperty("requested", ex.getRequested());
         problem.setProperty("available", ex.getAvailable());
+        return problem;
+    }
+
+    @ExceptionHandler(ReservationConflictException.class)
+    public ProblemDetail handleReservationConflict(ReservationConflictException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        problem.setType(URI.create("https://api.shoplite.com/problems/reservation-conflict"));
+        problem.setTitle("Reservation conflict");
+        problem.setProperty("reservationId", ex.getReservationId());
         return problem;
     }
 

@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -110,7 +111,14 @@ public class ProductController {
     // called by order-service when an order is placed (token relayed from the customer: needs order:create)
     @PostMapping(path = "/reservations", consumes = MediaType.APPLICATION_JSON_VALUE)
     public List<ReservedProduct> reserve(@Valid @RequestBody StockReservationRequest request) {
-        return reservations.reserve(request.reservationId(), request.items());
+        try {
+            return reservations.reserve(request.reservationId(), request.items());
+        } catch (DataIntegrityViolationException ex) {
+            // a concurrent call with the same id committed first (order-service retried while the first call
+            // was still running): the primary key rejected this insert and rolled it back, stock included.
+            // Run it once more: it now finds that reservation and returns it.
+            return reservations.reserve(request.reservationId(), request.items());
+        }
     }
 
     // Saga compensation from order-service: puts the reserved stock back (204 also when it was already released)
