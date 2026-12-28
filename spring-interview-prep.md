@@ -339,8 +339,8 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 ### 9. Spring Testing (ID: Test)
 
 **Fundamentals**
-- [ ] **1.** Testing pyramid — unit vs integration vs E2E
-- [ ] **2.** JUnit 5 — lifecycle, @ParameterizedTest, @Nested, assertions
+- [x] **1.** Testing pyramid — unit vs integration vs E2E
+- [x] **2.** JUnit 5 — lifecycle, @ParameterizedTest, @Nested, assertions
 - [ ] **3.** Mockito — @Mock vs @Spy vs @InjectMocks, verify, captors, void methods
 
 **Spring Boot testing**
