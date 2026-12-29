@@ -1,0 +1,10 @@
+# Replaces src/main/resources/application.yaml in tests: no config-server, no Eureka.
+spring:
+  application:
+    name: order-service
+  cloud:
+    config:
+      enabled: false      # don't import config from the config-server
+eureka:
+  client:
+    enabled: false        # don't register with or query Eureka
