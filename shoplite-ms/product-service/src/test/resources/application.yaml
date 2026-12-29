@@ -10,6 +10,18 @@ spring:
       use:
         header: API-Version
       default: 1
+  cache:
+    type: none            # no Redis in tests: every read goes to the database
+  security:
+    oauth2:
+      resourceserver:
+        jwt:              # same as config-repo/product-service.yaml; keys are fetched only when a token arrives
+          jwk-set-uri: http://localhost:9000/.well-known/jwks.json
+          issuer-uri: http://localhost:9000
+          audiences:
+            - shoplite-api
+          authorities-claim-name: authorities
+          authority-prefix: ""
 eureka:
   client:
     enabled: false        # don't register with or query Eureka

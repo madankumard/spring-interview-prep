@@ -43,9 +43,7 @@ class ProductControllerTest {
 
     @Test
     void returnsTheProductFromTheService() {
-        given(productService.getProductDetails(4L)).willReturn(new ProductDetails(4L, "27-inch Monitor",
-                new BigDecimal("249.00"), 8, 0L, Instant.parse("2026-12-01T09:00:00Z"), "system",
-                Instant.parse("2026-12-01T09:00:00Z"), "system"));
+        given(productService.getProductDetails(4L)).willReturn(monitor());
 
         assertThat(mvc.get().uri("/api/products/{id}", 4L))
                 .hasStatusOk()
@@ -80,5 +78,54 @@ class ProductControllerTest {
                 .hasStatus(HttpStatus.UNAUTHORIZED);
 
         verifyNoInteractions(productService);
+    }
+
+    @Test
+    void apiVersion2ReturnsThePriceWithItsCurrency() {
+        given(productService.getProductDetails(4L)).willReturn(monitor());
+
+        assertThat(mvc.get().uri("/api/products/{id}", 4L).header("API-Version", "2"))
+                .hasStatusOk()
+                .bodyJson()
+                .isLenientlyEqualTo("""
+                        { "id": 4, "price": { "amount": 249.00, "currency": "USD" }, "audit": { "createdBy": "system" } }
+                        """);
+    }
+
+    @Test
+    void apiVersion1IsMarkedDeprecated() {
+        given(productService.getProductDetails(4L)).willReturn(monitor());
+
+        // no API-Version header: the default version 1, which WebConfig deprecates
+        assertThat(mvc.get().uri("/api/products/{id}", 4L))
+                .hasStatusOk()
+                .headers()
+                .containsHeaders("Deprecation", "Sunset", "Link");
+    }
+
+    @Test
+    void lowercaseCurrencyIsRejectedBeforeTheService() {
+        assertThat(mvc.get().uri("/api/products/{id}/price", 4L).param("currency", "usd"))
+                .hasStatus(HttpStatus.BAD_REQUEST)
+                .hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void returnsXmlWhenTheClientAsksForIt() {
+        given(productService.getProductDetails(4L)).willReturn(monitor());
+
+        assertThat(mvc.get().uri("/api/products/{id}", 4L).accept(MediaType.APPLICATION_XML))
+                .hasStatusOk()
+                .hasContentTypeCompatibleWith(MediaType.APPLICATION_XML)
+                .bodyText()
+                .contains("<name>27-inch Monitor</name>");
+    }
+
+    private static ProductDetails monitor() {
+        Instant seeded = Instant.parse("2026-12-01T09:00:00Z");
+        return new ProductDetails(4L, "27-inch Monitor", new BigDecimal("249.00"), 8, 0L,
+                seeded, "system", seeded, "system");
     }
 }
