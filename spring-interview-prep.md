@@ -346,7 +346,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 **Spring Boot testing**
 - [x] ⭐ **4.** @SpringBootTest vs slices (@WebMvcTest, @DataJpaTest, @JsonTest, @RestClientTest); TestContext caching, cost of @DirtiesContext
 - [x] ⭐ **5.** @MockitoBean / @MockitoSpyBean vs plain Mockito; @MockBean removed
-- [ ] **6.** Testing the web layer — MockMvc / MockMvcTester vs RANDOM_PORT with RestTestClient / WebTestClient
+- [x] **6.** Testing the web layer — MockMvc / MockMvcTester vs RANDOM_PORT with RestTestClient / WebTestClient
 - [ ] **7.** Security testing — @WithMockUser, jwt(), csrf()
 
 **Integration testing**

@@ -312,3 +312,68 @@ verify(entryPoint).commence(any(), any(), any());
 @TestBean Clock clock;
 static Clock clock() { return Clock.fixed(Instant.parse("2026-12-29T10:00:00Z"), ZoneOffset.UTC); }
 ```
+
+## Test 6 — Testing the web layer — MockMvc / MockMvcTester vs RANDOM_PORT with RestTestClient / WebTestClient
+
+**Answer:**
+- **MockMvc** tests the web layer **without a server**. It builds a fake request object in memory and passes it straight through the filters, Spring Security and the `DispatcherServlet` to the controller. It is fast and is usually used in a `@WebMvcTest` slice with mocked services. **`MockMvcTester`** (Spring 6.2+) is the AssertJ version of MockMvc, so checks read like `assertThat(mvc.get().uri(...)).hasStatusOk()`.
+
+- **`@SpringBootTest(webEnvironment = RANDOM_PORT)`** starts the **whole app** on a real embedded **Tomcat** on a free port. The test client then sends **real HTTP** requests over the network to it. It's slower, but it tests what MockMvc can't: the real server, real HTTP headers, real serialization and the real database.
+
+- **`RestTestClient`** (Spring 7) is the test client for **Spring MVC** apps, and **`WebTestClient`** is the one for **WebFlux** apps like ShopLite's gateway. Both have the same fluent style: `get().uri(...).exchange().expectStatus().isOk()`. `TestRestTemplate` is the older option.
+
+**Key points:**
+- **MockMvcTester in a slice** checks the controller's web rules: the status, the JSON or XML body, headers, validation and API versions. In ShopLite, `ProductControllerTest` checks that `API-Version: 2` returns the price with its currency, and that version 1 carries `Deprecation` and `Sunset` headers.
+```java
+assertThat(mvc.get().uri("/api/products/{id}", 4L).header("API-Version", "2"))
+        .hasStatusOk()
+        .bodyJson()
+        .isLenientlyEqualTo("""
+                { "price": { "amount": 249.00, "currency": "USD" } }""");
+```
+
+- **Validation is tested before the service:** a lowercase currency (`?currency=usd`) breaks the `@Pattern` on the request parameter. MockMvc shows a `400` problem+json, and `verifyNoInteractions(productService)` proves the request never reached the service.
+
+- **RANDOM_PORT and RestTestClient:** `@AutoConfigureRestTestClient` builds a client bound to `http://localhost:<random port>`. `ProductApiIntegrationTest` reads product 4, which Flyway seeded into a **real PostgreSQL** container, through Tomcat, Spring Security, the controller, the service, Hibernate and the database.
+```java
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureRestTestClient
+@Import(TestcontainersConfiguration.class)
+class ProductApiIntegrationTest {
+    @Autowired RestTestClient client;
+
+    @Test
+    void readsASeededProductThroughTheWholeStack() {
+        client.get().uri("/api/products/{id}", 4).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.name").isEqualTo("27-inch Monitor");
+    }
+}
+```
+
+- **What only the real server catches:** startup settings like the **JVM time zone**. In ShopLite, PostgreSQL 18 rejects `Asia/Calcutta`, and only the RANDOM_PORT test found that `main()` isn't run in tests. Others are real response headers (`WWW-Authenticate: Bearer resource_metadata=...`) and problems in Hibernate mappings or SQL.
+
+- **No transaction rollback across HTTP:** with RANDOM_PORT, the server handles the request in **another thread**, so `@Transactional` on the test can't roll back what the request wrote. Tests must clean up their own data or use data that doesn't conflict (Test 10).
+
+- **Choosing:** use many fast **MockMvc slice tests** for the web rules of each endpoint, and a few **RANDOM_PORT tests** for the main paths through the whole service.
+
+**Follow-ups:**
+
+### Q: MockMvc vs MockMvcTester?
+- Both run the same request in memory. **MockMvc** uses `perform(get(...)).andExpect(status().isOk())` with Hamcrest-style matchers. **MockMvcTester** wraps it in **AssertJ**: `assertThat(mvc.get().uri(...)).hasStatusOk().bodyJson()...`, which is easier to read and gives better failure messages.
+
+- In Boot, both are auto-configured in `@WebMvcTest` (`MockMvcTester` when AssertJ is on the classpath). New tests usually use `MockMvcTester`, and existing `MockMvc` tests keep working.
+
+---
+
+### Q: RestTestClient, WebTestClient or TestRestTemplate?
+- **`RestTestClient`** is new in Spring 7 and is meant for **Spring MVC** apps. It can call a running server, or bind directly to `MockMvc` without a server. **`WebTestClient`** does the same for **WebFlux** apps, and it also works against any running server.
+
+- **`TestRestTemplate`** is the older `RestTemplate`-based client. It still works, but `RestTemplate` is in maintenance mode, so new tests use `RestTestClient`.
+
+---
+
+### Q: Why does MockMvc not test everything?
+- It skips the **servlet container**. Tomcat's own behaviour, like its error pages, connection limits, compression and real header encoding, never runs. Filters registered only in the container, and anything that needs a real socket, are also missed.
+
+- It also runs in the **same thread** as the test, which can hide problems such as a missing transaction or a thread-local `SecurityContext` that works only because the test set it up. The RANDOM_PORT test runs the request on a **server thread**, as production does.
