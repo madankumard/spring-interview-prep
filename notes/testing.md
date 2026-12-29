@@ -249,3 +249,66 @@ class TokenResponseJsonTest {
 - Every Spring test reads `application.yaml`, so in ShopLite it would try to **import config from the config-server** and **register with Eureka**. A test `application.yaml` in `src/test/resources` replaces the main one and turns both off with `spring.cloud.config.enabled: false` and `eureka.client.enabled: false`.
 
 - Without it, the context stops with a config-server connection error. Even when the slice doesn't use the config, Boot reads the properties before it decides which beans to create.
+
+## Test 5 — @MockitoBean / @MockitoSpyBean vs plain Mockito; @MockBean removed
+
+**Answer:**
+- Plain Mockito's **`@Mock`** creates a mock that lives only in the **test class**: you pass it into the object yourself, and Spring never sees it. **`@MockitoBean`** puts a Mockito mock into the **Spring application context** of the test, as a bean, so Spring injects it into the controller or service that needs it.
+
+- **`@MockitoSpyBean`** takes a **real bean** that the context already created and wraps it in a **spy**. The real code runs, but the test can verify calls or stub single methods. Both annotations come from **Spring Framework 6.2+** (package `org.springframework.test.context.bean.override.mockito`).
+
+- Spring Boot's old **`@MockBean`** and **`@SpyBean`** were deprecated in Boot 3.4 and are **removed in Boot 4**. The replacements do the same job, but they are part of Spring's own test framework, so they also work without Boot.
+
+**Key points:**
+- **Plain Mockito for unit tests, `@MockitoBean` for Spring tests:** `OrderPlacementSagaTest` (Test 3) starts no context, so `@Mock` and `@InjectMocks` are enough. `ProductControllerTest` is a `@WebMvcTest` slice, where Spring creates the controller, so its `ProductService` must be a **bean** or the context can't start.
+```java
+@WebMvcTest(ProductController.class)
+class ProductControllerTest {
+    @Autowired MockMvcTester mvc;
+    @MockitoBean ProductService productService;           // bean in the slice, injected into ProductController
+    @MockitoBean StockReservationService reservations;
+}
+```
+
+- **It replaces or adds a bean:** if the context already has a bean of that type, `@MockitoBean` **replaces** it. If not, as in a slice that never loads services, it **adds** one. ShopLite's test also mocks `JwtDecoder`: `SecurityConfig` calls `.jwt()`, which needs a decoder, and the mock means the test never fetches auth-service's JWKS keys.
+
+- **Stubbing and verifying are normal Mockito:** `given(productService.getProductDetails(4L)).willReturn(details)` decides the answer. `verifyNoInteractions(productService)` proves a request without a token was rejected by security **before** it reached the service.
+
+- **Mocks are reset after every test:** Spring resets every `@MockitoBean` after each test method, so a stub from one test never leaks into the next. This matters because the **context is cached** and the same mock object is reused by every test in it.
+
+- **`@MockitoSpyBean` needs a real bean to wrap.** It's used when the real behaviour is fine, but the test wants to check that it was called, for example that the custom `RestAuthenticationEntryPoint` answered the 401. If no bean of that type exists, the context fails to start.
+```java
+@MockitoSpyBean RestAuthenticationEntryPoint entryPoint;
+// ...
+verify(entryPoint).commence(any(), any(), any());
+```
+
+**Follow-ups:**
+
+### Q: Why was @MockBean replaced?
+- `@MockBean` was a **Boot** feature built on its own bean post-processor. Spring Framework 6.2 added a general **bean override** mechanism with `@TestBean`, `@MockitoBean` and `@MockitoSpyBean`, so the feature now lives in Spring itself.
+
+- Boot then deprecated its version in 3.4 and **removed** it in 4.0. Migrating is mostly renaming: `@MockBean` → `@MockitoBean`, `@SpyBean` → `@MockitoSpyBean`, with the new package.
+
+---
+
+### Q: What happens if you use @Mock instead of @MockitoBean in a @WebMvcTest?
+- The `@Mock` field exists only in the test class, so the slice's context **has no `ProductService` bean**. Spring can't create `ProductController`, and the context fails with **"No qualifying bean of type ProductService"**.
+
+- The rule: if **Spring** builds the object under test, its dependencies must be **beans** (`@MockitoBean`). If **you** build it with `new`, plain `@Mock` is right and faster.
+
+---
+
+### Q: Why can many @MockitoBean fields make a test suite slow?
+- The set of `@MockitoBean` fields is part of the **context cache key** (Test 4). Two test classes that mock different beans get **two different contexts**, and each one has to start.
+
+- Keep the mock sets **the same** across tests of a layer, for example in a shared base class. Since Spring 6.2.2 you can also put `@MockitoBean(types = {...})` on a **class or meta-annotation**, so many tests share one exact set.
+
+---
+
+### Q: What is @TestBean?
+- `@TestBean` replaces a bean with an object returned by a **static factory method** in the test class. You use it when you want a **real fake** instead of a Mockito mock, for example a fixed `Clock`.
+```java
+@TestBean Clock clock;
+static Clock clock() { return Clock.fixed(Instant.parse("2026-12-29T10:00:00Z"), ZoneOffset.UTC); }
+```
