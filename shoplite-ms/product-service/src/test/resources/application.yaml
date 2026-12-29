@@ -1,0 +1,15 @@
+# Replaces src/main/resources/application.yaml in tests: no config-server, no Eureka.
+spring:
+  application:
+    name: product-service
+  cloud:
+    config:
+      enabled: false      # don't import config from the config-server
+  mvc:
+    apiversion:           # same as config-repo/product-service.yaml: the controller maps version 1 and 2
+      use:
+        header: API-Version
+      default: 1
+eureka:
+  client:
+    enabled: false        # don't register with or query Eureka
