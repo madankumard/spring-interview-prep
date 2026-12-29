@@ -122,3 +122,74 @@ assertThatThrownBy(() -> gateway.charge("ORD-2", new BigDecimal("300.01")))
 - Both work, but **AssertJ** is the common choice in Spring projects: `assertThat(receipt).startsWith("FAKE")` reads left to right, the IDE suggests the right checks after the dot, and failure messages show the actual value.
 
 - JUnit's own assertions are still useful for **`assertAll`** and **`assertThrows`**. Don't mix both styles within one check, but using both in one project is normal.
+
+## Test 3 — Mockito — @Mock vs @Spy vs @InjectMocks, verify, captors, void methods
+
+**Answer:**
+- **Mockito** replaces a class's dependencies with **test doubles**, so a unit test checks only that one class. In ShopLite, `OrderPlacementSaga` is tested without product-service, a database or a payment provider: its `ProductCatalog`, `OrderService` and `PaymentAttemptService` are mocks.
+
+- A **`@Mock`** is a fake object whose methods do nothing and return empty values (`null`, `0`, empty lists) until you **stub** them with `when(...).thenReturn(...)`. A **`@Spy`** wraps a **real object**: its real methods run, but you can still verify calls or stub single methods. **`@InjectMocks`** creates the class under test and passes the mocks and spies into its constructor.
+
+- After the call, **`verify`** checks that a dependency was called, how often and with which arguments. An **`ArgumentCaptor`** records the argument so you can inspect it, and **void methods** are stubbed with `doThrow(...).when(mock).method()`, because `when(...)` needs a return value.
+
+**Key points:**
+- **The setup:** `@ExtendWith(MockitoExtension.class)` makes Mockito create the annotated fields before every test. No Spring context is started, so the test runs in milliseconds.
+```java
+@ExtendWith(MockitoExtension.class)
+class OrderPlacementSagaTest {
+    @Mock ProductCatalog productCatalog;
+    @Mock OrderService orderService;
+    @Spy PaymentGateway paymentGateway = new FakePaymentGateway(new BigDecimal("300.00"));
+    @InjectMocks OrderPlacementSaga saga;
+}
+```
+
+- **Stubbing** says what a mock returns for this test: `when(orderService.createPlacedOrder(any(), any(), any())).thenReturn(order)`. **Argument matchers** like `any()`, `eq(...)` and `startsWith(...)` match arguments loosely. If one argument uses a matcher, **all of them must**, so a fixed value is wrapped in `eq(...)`.
+
+- **Mock vs spy in ShopLite:** the catalog and order service are **mocks**, because the test decides what they answer. The payment gateway is a **spy on the real `FakePaymentGateway`**, so the real rule "decline above 300.00" decides the outcome, and the test can still `verify(paymentGateway).charge("ORD-42", ...)`.
+
+- **verify** checks behaviour that has no return value, which is the main point for an orchestrator like the saga. `never()`, `times(2)` and `verifyNoInteractions(...)` check what must **not** happen, and `inOrder(...)` checks the **order** of the steps.
+```java
+verify(orderService).markCancelled(42L);              // void method: verify is the only way to check it
+verify(productCatalog, never()).release(any());       // the outbox does the release, not the saga
+verifyNoInteractions(paymentGateway);                 // a failed step 2 never charges
+```
+
+- **ArgumentCaptor** grabs a value the class created **inside** the method, which the test can't know in advance. The saga makes a random `reservationId`, and the captor proves that the **same** ID went to `reserve` and then to `release`.
+```java
+verify(productCatalog).reserve(reservationId.capture(), any());
+verify(productCatalog).release(reservationId.getValue());
+```
+
+- **Void methods:** `when(mock.release(id))` doesn't compile, because `release` returns nothing. The `do...` family puts the action first: `doThrow(...)`, `doNothing()`, `doAnswer(...)`.
+```java
+doThrow(new ProductCatalogUnavailableException(cause)).when(productCatalog).release(any());
+```
+
+**Follow-ups:**
+
+### Q: When do you use a spy instead of a mock?
+- Use a **spy** when you want the **real behaviour** of an object but still need to verify a call or replace **one** method. In ShopLite, the spy on `FakePaymentGateway` keeps the real decline rule.
+
+- Spies should be rare. If a test has to stub half of a real object, that object is doing too much. With spies, use `doReturn(x).when(spy).method()`, because `when(spy.method())` **calls the real method** while stubbing it.
+
+---
+
+### Q: What is strict stubbing, and what is UnnecessaryStubbingException?
+- With `MockitoExtension`, Mockito runs in **strict stubs** mode: a stub that the test **never uses** fails the test with `UnnecessaryStubbingException`. This keeps tests honest, because a leftover stub often means the code no longer takes the path the test thinks it does.
+
+- The fix is to remove the unused stub, not to switch strictness off. Use `lenient().when(...)` only for a stub shared by many tests that some of them really don't need.
+
+---
+
+### Q: How does @InjectMocks choose where to inject?
+- It tries **constructor injection** first, using the biggest constructor and matching the mocks **by type**. If that isn't possible, it falls back to setters and then fields.
+
+- It **fails silently**: if a dependency has no matching mock, it simply gets `null`, and the test later crashes with a `NullPointerException`. With **constructor injection** in production code, you can also skip `@InjectMocks` and call `new OrderPlacementSaga(catalog, orderService, gateway, attempts)` yourself, which makes a missing mock a compile error.
+
+---
+
+### Q: Should you mock everything, including entities and value objects?
+- No. Mock the **collaborators that do I/O or have their own logic** (repositories, HTTP clients, other services), and use **real objects** for simple data like records and DTOs. ShopLite's test builds a real `PlaceOrderRequest` and real `ReservedProduct` records.
+
+- Mocking a JPA **entity** is acceptable when it can't be built easily, like `Order`, whose ID is generated by the database. But **don't mock the class under test**, and avoid mocking types you don't own, like `RestClient`, because those tests pass while the real library behaves differently.
