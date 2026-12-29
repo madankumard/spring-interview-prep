@@ -377,3 +377,55 @@ class ProductApiIntegrationTest {
 - It skips the **servlet container**. Tomcat's own behaviour, like its error pages, connection limits, compression and real header encoding, never runs. Filters registered only in the container, and anything that needs a real socket, are also missed.
 
 - It also runs in the **same thread** as the test, which can hide problems such as a missing transaction or a thread-local `SecurityContext` that works only because the test set it up. The RANDOM_PORT test runs the request on a **server thread**, as production does.
+
+## Test 7 — Security testing — @WithMockUser, jwt(), csrf()
+
+**Answer:**
+- **`spring-security-test`** lets a test act as a **logged-in user** without a real login or a real token. The filter chain and your URL rules still run for real, so the test proves who gets **401**, who gets **403** and who gets through.
+
+- **`@WithMockUser`** puts a simple user with a username and roles or authorities into the security context. **`jwt()`** is a MockMvc **request post-processor** that makes the request look like it carried a valid JWT: it creates a `JwtAuthenticationToken` with the claims and authorities you choose, so no signature check and no `JwtDecoder` call happens. For a **resource server** like ShopLite's services, `jwt()` is the better fit, because the code sees the same authentication type as in production.
+
+- **`csrf()`** adds a valid CSRF token to a request. You only need it when CSRF protection is **on**, which is typical for apps with **session cookies** and HTML forms. ShopLite's APIs are stateless and send the JWT in the `Authorization` header, so CSRF is **off** and the tests don't use `csrf()`.
+
+**Key points:**
+- **Test the rules, not the framework:** for each protected endpoint, test **no token → 401**, **wrong permission → 403** and **right permission → success**. In ShopLite, the important one is the Saga compensation: `DELETE /api/products/reservations/{id}` must accept order-service's **service token** with `stock:release`, and must refuse a clerk's token that only has `order:create`.
+```java
+assertThat(mvc.delete().uri("/api/products/reservations/{id}", id)
+        .with(jwt().jwt(token -> token.subject("clerk"))
+                .authorities(new SimpleGrantedAuthority("order:create"))))
+        .hasStatus(HttpStatus.FORBIDDEN);
+verifyNoInteractions(reservations);     // denied before the controller ran
+```
+
+- **`jwt().authorities(...)` skips your claim mapping:** when you give the authorities directly, the app's `JwtAuthenticationConverter` (built from `authorities-claim-name` and `authority-prefix`) is never used. To test that mapping as well, put the claim in the token the way auth-service writes it, and let the **app's converter** turn it into authorities.
+```java
+.with(jwt().jwt(token -> token.claim("authorities", List.of("ROLE_SERVICE", "stock:release")))
+        .authorities(token -> jwtAuthenticationConverter.convert(token).getAuthorities()))
+```
+
+- **`@WithMockUser`** is short for tests where only the authorities matter: `@WithMockUser(authorities = "product:write")` on a test method lets an admin delete a product. Its authentication is a `UsernamePasswordAuthenticationToken`, not a JWT, so code that reads `@AuthenticationPrincipal Jwt` or token claims would get nothing.
+
+- **`roles` vs `authorities`:** `@WithMockUser(roles = "ADMIN")` creates the authority `ROLE_ADMIN`, which matches `hasRole("ADMIN")`. `authorities = "product:write"` creates exactly that string, which matches `hasAuthority("product:write")`. Mixing them up is a common reason for an unexpected 403 in tests.
+
+- **CSRF as a regression check:** the admin test sends a `DELETE` **without** `csrf()` and expects 204. If someone switches CSRF back on, this test fails right away, instead of every API client failing in production with 403.
+
+**Follow-ups:**
+
+### Q: @WithMockUser or jwt() — which one for a JWT resource server?
+- Use **`jwt()`**. It creates the same `JwtAuthenticationToken` as the real resource-server filter, with a subject, claims and authorities. Code that reads the token, like an audit field taken from `sub`, behaves as in production.
+
+- `@WithMockUser` is fine for plain authority checks and for apps with form or session login. For OAuth2 login apps there is also `oidcLogin()`, and for opaque tokens there is `opaqueToken()`.
+
+---
+
+### Q: Why doesn't the test need a real token from auth-service?
+- The test checks **authorization rules** in product-service, not token signing. `jwt()` puts an already-authenticated token into the request, so the `BearerTokenAuthenticationFilter` and the `JwtDecoder` are never asked to validate anything.
+
+- **Signature checks, issuer and audience** are tested separately: either with a real token in an end-to-end test, or with a test that signs its own JWT with a test key and gives the decoder that public key.
+
+---
+
+### Q: When do you need csrf() in a test?
+- When the app keeps the login in a **session cookie** and CSRF protection is on. Then every `POST`, `PUT`, `PATCH` and `DELETE` without a valid CSRF token gets **403**, even for a logged-in user, so tests add `.with(csrf())`.
+
+- Stateless APIs with **Bearer tokens** usually turn CSRF off, because a browser never adds the `Authorization` header to a forged cross-site request on its own. That is why ShopLite's `SecurityConfig` disables it.
