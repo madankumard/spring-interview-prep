@@ -111,6 +111,12 @@
             <artifactId>spring-boot-starter-security-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- @DataJpaTest slice and TestEntityManager (own module since Boot 4) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa-test</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- a real PostgreSQL in Docker for @SpringBootTest; @ServiceConnection wires the datasource to it -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
