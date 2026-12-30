@@ -429,3 +429,79 @@ verifyNoInteractions(reservations);     // denied before the controller ran
 - When the app keeps the login in a **session cookie** and CSRF protection is on. Then every `POST`, `PUT`, `PATCH` and `DELETE` without a valid CSRF token gets **403**, even for a logged-in user, so tests add `.with(csrf())`.
 
 - Stateless APIs with **Bearer tokens** usually turn CSRF off, because a browser never adds the `Authorization` header to a forged cross-site request on its own. That is why ShopLite's `SecurityConfig` disables it.
+
+## Test 8 — Testcontainers vs H2; @ServiceConnection, @DynamicPropertySource
+
+**Answer:**
+- **H2** is an in-memory database that starts in milliseconds, but it is **not** the database production uses. It only imitates PostgreSQL: SQL functions, locking, types, constraints and error codes differ. So a test can pass on H2 while the same code or migration fails on Postgres.
+
+- **Testcontainers** starts the **real database** (here `postgres:18`, the same image as `compose.yaml`) in a Docker container for the test and removes it afterwards. The tests then run the real Flyway migrations, real SQL and real locks, which is why it has become the standard choice for repository and integration tests.
+
+- **`@ServiceConnection`** on a container bean tells Boot to take the container's **random host, port, username and password** and configure the datasource from them, with no properties to write. **`@DynamicPropertySource`** is the older, general way: a static method that registers property values (like `spring.datasource.url`) once the container is running. You still need it for settings Boot has no service connection for.
+
+**Key points:**
+- **The setup in ShopLite:** one `@TestConfiguration` declares the container as a bean with `@ServiceConnection`, and every test that needs a database imports it. Boot starts the container before the `DataSource`, and Flyway migrates it like a real environment.
+```java
+@TestConfiguration(proxyBeanMethods = false)
+public class TestcontainersConfiguration {
+    @Bean
+    @ServiceConnection
+    PostgreSQLContainer postgres() {
+        return new PostgreSQLContainer("postgres:18");
+    }
+}
+```
+
+- **`@DataJpaTest` on the real database:** the JPA slice loads entities, repositories, Hibernate, the datasource and Flyway, but no web layer. In ShopLite, `StockReservationServiceTest` imports the real `StockReservationService` into the slice and checks idempotent reserve and release against Postgres. Since Boot 3.4, `@DataJpaTest` **doesn't replace** a datasource that comes from `@ServiceConnection` with an embedded one, so no `@AutoConfigureTestDatabase(replace = NONE)` is needed.
+```java
+@DataJpaTest
+@Import({TestcontainersConfiguration.class, StockReservationService.class, AppConfig.class})
+class StockReservationServiceTest { ... }
+```
+
+- **What the real database showed:** Hibernate's PostgreSQL dialect turns `@Lock(PESSIMISTIC_WRITE)` into `select ... for no key update`, a Postgres-only lock mode. The `V2` seed calls `setval(...)`, the migrations use `TIMESTAMP WITH TIME ZONE`, `UUID` and check constraints, and PostgreSQL 18 refuses the legacy JVM time zone `Asia/Calcutta`. H2 handles all of these differently or not at all.
+
+- **`flush()` and `clear()` with `TestEntityManager`:** inside one test transaction, Hibernate keeps changes in memory and returns the same objects again. `flush()` sends the SQL to Postgres, so constraints are checked, and `clear()` empties the persistence context, so the next read really loads the row. Without them, a test may only check Hibernate's memory, not the database.
+
+- **Each `@DataJpaTest` rolls back:** the slice is `@Transactional`, so every test's changes are undone at the end and the next test sees the seeded stock again (50 for product 1). The downside is that code that needs **real commits**, like two concurrent requests, can't be tested this way (Test 10).
+
+- **`@DynamicPropertySource` for anything else:** when a value isn't covered by a service connection, for example a custom property that must point at a container, register it yourself.
+```java
+@Container
+static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18");
+
+@DynamicPropertySource
+static void databaseProperties(DynamicPropertyRegistry registry) {
+    registry.add("spring.datasource.url", postgres::getJdbcUrl);
+    registry.add("spring.datasource.username", postgres::getUsername);
+    registry.add("spring.datasource.password", postgres::getPassword);
+}
+```
+
+**Follow-ups:**
+
+### Q: Isn't Testcontainers too slow compared to H2?
+- The first container takes a second or two to start, and the tests themselves are about as fast as H2. In ShopLite, the whole `StockReservationServiceTest` runs in under 2 seconds after the container is up.
+
+- The real cost is **one container per Spring context**: every context with a different configuration starts its own. Keeping test configurations the same, so contexts are reused, or sharing one static container across test classes keeps the number small.
+
+---
+
+### Q: When is H2 still fine?
+- For quick experiments or when the code uses only **plain, portable JPA** and no database-specific SQL, H2 can be enough. Some teams also use it where Docker isn't available on the build machine.
+
+- As soon as you use native queries, database-specific types, locking or migrations written for Postgres, test against Postgres. A test that runs against a different database mostly gives you false confidence.
+
+---
+
+### Q: @ServiceConnection or @DynamicPropertySource?
+- Prefer **`@ServiceConnection`**: it is shorter and Boot knows every property the connection needs. It supports common services like PostgreSQL, MySQL, Redis, Kafka, RabbitMQ, MongoDB and Elasticsearch.
+
+- Use **`@DynamicPropertySource`** for values Boot can't derive, such as a WireMock URL, a custom `shoplite.*` property or a service without built-in support. Since Spring 6.2, a **`DynamicPropertyRegistrar`** bean in a test configuration can do the same thing without a static method.
+
+---
+
+### Q: How do you keep tests from seeing each other's data?
+- In `@DataJpaTest`, the automatic **rollback** after each test does it for you. In tests that really commit, like RANDOM_PORT tests, each test cleans up after itself or uses **unique data**, for example a new random reservation ID per test.
+
+- Restarting the container for every test would also work, but it's slow, so it's rarely done.

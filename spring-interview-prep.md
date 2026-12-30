@@ -350,7 +350,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 - [x] **7.** Security testing — @WithMockUser, jwt(), csrf()
 
 **Integration testing**
-- [ ] ⭐ **8.** Testcontainers vs H2; @ServiceConnection, @DynamicPropertySource
+- [x] ⭐ **8.** Testcontainers vs H2; @ServiceConnection, @DynamicPropertySource
 - [ ] **9.** WireMock / MockRestServiceServer
 - [ ] **10.** @Transactional in tests — rollback and pitfalls
 
