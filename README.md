@@ -8,6 +8,8 @@ Every feature here exists to answer an interview question in `spring-interview-p
 ├── CLAUDE.md                  # How Claude Code helps in this repo
 ├── spring-interview-prep.md   # Question bank + roadmap (tick as you go)
 ├── notes/                     # Revision notes, written by Claude per question
+│   └── pdf/                   # Dark-theme PDF exports of the notes
+├── tools/md2pdf.py            # Regenerates notes/pdf from notes/*.md
 └── shoplite/                  # The Spring Boot app (you type this code)
 ```
 
@@ -26,6 +28,21 @@ Every feature here exists to answer an interview question in `spring-interview-p
 2. Read the answer; it's also saved to `notes/`.
 3. Type the code into `shoplite/`, run it, check it works.
 4. Tick the question in `spring-interview-prep.md` and commit.
+
+## Regenerating the PDFs
+The PDFs in `notes/pdf/` don't update on their own when the notes change. Rebuild them after editing `notes/*.md`.
+
+1. One-time setup: Python 3, Google Chrome (standard install path), and the Markdown renderer:
+   ```
+   pip install markdown-it-py pygments
+   ```
+2. From the repo root, rebuild what you need:
+   ```
+   python tools/md2pdf.py                    # every notes/*.md -> notes/pdf/<name>.pdf (dark)
+   python tools/md2pdf.py notes/aop.md       # just one file
+   python tools/md2pdf.py --theme light      # light version -> notes/pdf/<name>-light.pdf
+   ```
+3. Commit the updated PDFs together with the notes change.
 
 ## What I learned
 Log bugs you hit and fixed — great interview stories.
