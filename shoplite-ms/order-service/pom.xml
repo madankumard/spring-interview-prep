@@ -93,6 +93,29 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- @RestClientTest slice and MockRestServiceServer (own module since Boot 4) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- a real PostgreSQL in Docker for @SpringBootTest; @ServiceConnection wires the datasource to it -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- WireMock HTTP servers for the test context; @ConfigureWireMock writes their URLs into properties (version from the parent) -->
+        <dependency>
+            <groupId>org.wiremock.integrations</groupId>
+            <artifactId>wiremock-spring-boot</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -113,12 +136,14 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- load Mockito as a Java agent at startup instead of self-attaching (blocked by future JDKs) -->
+            <!-- javaagent: load Mockito as a Java agent at startup instead of self-attaching (blocked by future JDKs)
+                 user.timezone: tests don't run main(), which sets UTC; PostgreSQL 18 rejects legacy zone names
+                 such as Asia/Calcutta that the JDBC driver would send at connect time -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>-javaagent:${org.mockito:mockito-core:jar}</argLine>
+                    <argLine>-javaagent:${org.mockito:mockito-core:jar} -Duser.timezone=UTC</argLine>
                 </configuration>
             </plugin>
         </plugins>

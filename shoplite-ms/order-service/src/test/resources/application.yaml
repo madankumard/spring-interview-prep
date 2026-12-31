@@ -1,10 +1,66 @@
 # Replaces src/main/resources/application.yaml in tests: no config-server, no Eureka.
+# Holds the settings config-repo/order-service.yaml would serve, so a full @SpringBootTest context starts.
 spring:
   application:
     name: order-service
   cloud:
     config:
       enabled: false      # don't import config from the config-server
+  http:
+    clients:
+      imperative:
+        factory: jdk      # same HTTP client as production (the Eureka client brings Apache HttpClient 5)
+    serviceclient:
+      product-service:
+        # base-url is set by @ConfigureWireMock in the tests that call product-service
+        connect-timeout: 2s
+        read-timeout: 1s  # shorter than production's 3s, so the timeout test stays fast
+      auth-service:
+        connect-timeout: 2s
+        read-timeout: 1s
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:9000/.well-known/jwks.json   # only fetched when a token is checked
+          issuer-uri: http://localhost:9000
+          audiences:
+            - shoplite-api
+          authorities-claim-name: authorities
+          authority-prefix: ""
+
+shoplite:
+  payment:
+    sandbox:
+      decline-above: "5000.00"
+  service-auth:
+    username: order-service
+    password: test-pass
+  outbox:
+    relay:
+      fixed-delay: 1h     # keep the scheduled relay out of the way; tests call it directly when needed
+      batch-size: 10
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      productService:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 20s
+        record-exceptions:
+          - com.shoplite.order.catalog.ProductCatalogUnavailableException
+        ignore-exceptions:
+          - com.shoplite.order.catalog.ProductReservationRejectedException
+  retry:
+    instances:
+      productService:
+        max-attempts: 3
+        wait-duration: 50ms   # production waits 300ms; the retry rule is the same
+        retry-exception-predicate: com.shoplite.order.catalog.RetryableCatalogFailurePredicate
+
 eureka:
   client:
     enabled: false        # don't register with or query Eureka
