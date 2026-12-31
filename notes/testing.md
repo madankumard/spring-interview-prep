@@ -596,3 +596,64 @@ class AuthTokenClientTest {
 - Stubs written by hand can **drift**: product-service can rename a field and the WireMock test still passes, because it checks your own assumption. That's the weak spot of both tools.
 
 - **Contract testing** fixes it: the provider publishes contracts, and stubs generated from them are checked against the real provider's tests. Spring Cloud Contract even generates WireMock stubs from the contracts (Test 11).
+
+## Test 10 — @Transactional in tests — rollback and pitfalls
+
+**Answer:**
+- When a test method runs inside a Spring **test-managed transaction**, Spring **rolls it back** at the end instead of committing. That happens with `@Transactional` on the test, or automatically in `@DataJpaTest`. Every test then starts from the same data without any cleanup code, which is why it's the default for repository tests.
+
+- The catch is that **nothing is ever committed**. Anything that only happens at commit is never tested: flushing SQL to the database, deferred constraints, `@TransactionalEventListener(AFTER_COMMIT)`, a transaction-aware cache eviction. Hibernate may also return objects from memory instead of reading the database.
+
+- The rollback covers **only the test's own thread and transaction**. Work done by other threads, by a real server in a `RANDOM_PORT` test, or by `REQUIRES_NEW` methods commits for real and is **not** rolled back. So concurrency tests and full HTTP tests must run **without** `@Transactional` and clean up after themselves.
+
+**Key points:**
+- **What the rollback gives you:** in ShopLite's `StockReservationServiceTest` (a `@DataJpaTest`), every test reserves product 1 and expects stock 48, because the previous test's reservation was rolled back. With `@Commit` or `@Rollback(false)`, you can keep the data of one test if you really need to.
+```java
+@DataJpaTest   // each test runs in a transaction that is rolled back
+class StockReservationServiceTest { ... }
+```
+
+- **Pitfall: false positives from the persistence context.** In one transaction, Hibernate keeps entities in memory, so a test can read back what it just changed without any SQL. Lazy relations still load because the session is open, while in production the same code throws `LazyInitializationException`. Call `flush()` and `clear()` before reading, so the test really goes to the database.
+```java
+entityManager.flush();   // send the SQL now: constraints are checked
+entityManager.clear();   // forget the loaded objects: the next read hits the database
+```
+
+- **Pitfall: other threads don't share the test transaction.** A transaction is bound to **one thread**. Code on another thread doesn't see the test's uncommitted rows, and its own work commits for real. In ShopLite, `ConcurrentStockReservationTest` starts 10 threads that reserve the last 8 monitors at the same moment. That only means something with real commits and real row locks, so the class is **not** `@Transactional`.
+```java
+// NOT @Transactional: every reserve() must really commit, or the other threads would never see it
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration.class)
+class ConcurrentStockReservationTest { ... }
+```
+
+- **Pitfall: `@Transactional` rolls back your cleanup.** `@BeforeEach` and `@AfterEach` run **inside** the test transaction. If a test that uses other threads is marked `@Transactional`, the threads' reservations stay committed, but the `@AfterEach` release is rolled back. Product 4 then stays at stock 0, and the next test in the same cached context (`ProductApiIntegrationTest`, which expects 8) fails.
+```java
+@AfterEach
+void putTheStockBack() {
+    committed.forEach(reservations::release);   // undone if the test class is @Transactional
+}
+```
+
+- **What the real commits showed:** with the `PESSIMISTIC_WRITE` lock, exactly 8 of 10 orders succeed and 2 get `OutOfStockException`. Without the lock, the `@Version` check makes most of them fail with `ObjectOptimisticLockingFailureException`. For 10 retries with the **same** reservation id, one wins and the others get `DataIntegrityViolationException` on the primary key, so the stock is still taken only once.
+
+**Follow-ups:**
+
+### Q: Does @Transactional on a RANDOM_PORT test roll back the data written by the request?
+- No. The request runs on a **Tomcat thread** in its own transaction, which commits before the response is sent. The test's transaction lives on the test thread and has nothing to roll back.
+
+- Only `MockMvc` tests run the controller on the **test thread**, so there the test transaction does cover the request. That's one more difference between the two web testing styles.
+
+---
+
+### Q: How do you clean up in tests that really commit?
+- Use **unique data per test**, such as random IDs, and undo what the test did, for example by releasing the reservations it made. Alternatively, run SQL cleanup scripts with `@Sql(executionPhase = AFTER_TEST_METHOD)`, or truncate the tables.
+
+- Avoid **`@DirtiesContext`** just for data: it throws away the cached context and restarts the container, which makes the suite slow.
+
+---
+
+### Q: In the duplicate-retry test, the losers get an error. Is that a bug?
+- The **data** is safe: the primary key lets only one insert succeed, and the losing transactions roll back, including their stock change. The losing callers get a 500, and order-service's retry then gets the normal **replay** answer.
+
+- To make the losers replay directly, lock the product rows **before** checking for an existing reservation. A concurrent duplicate then waits for the winner's commit and finds its reservation, instead of trying to insert it again.
