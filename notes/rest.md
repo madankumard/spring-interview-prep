@@ -3,14 +3,23 @@
 ## REST 1 — What is REST? Constraints, resources, URL design
 
 **Answer:**
-- REST stands for **Representational State Transfer**. It's an **architectural style** for building web APIs on top of HTTP, not a protocol or a framework. The core idea is that I model my system as **resources**, like products and orders, and give each one a **URL**.
+- REST stands for **Representational State Transfer**.
+  - It's an **architectural style** for building web APIs on top of HTTP, not a protocol or a framework.
+  - The core idea is that I model my system as **resources**, like products and orders, and give each one a **URL**.
 
-- The client works with those resources using the **standard HTTP methods**. **GET** reads, **POST** creates, **PUT/PATCH** update, and **DELETE** removes. The data goes back and forth as a **representation** of the resource, usually **JSON**, and the server answers with **standard status codes** like 200, 201 or 404.
+- The client works with those resources using the **standard HTTP methods**.
+  - **GET** reads, **POST** creates, **PUT/PATCH** update, and **DELETE** removes.
+  - The data goes back and forth as a **representation** of the resource, usually **JSON**, and the server answers with **standard status codes** like 200, 201 or 404.
 
-- What makes an API truly RESTful are a few **constraints**. The most important one is that it's **stateless**: every request carries everything the server needs, like the auth token, so any instance can handle it and the API **scales easily**. The others are a **uniform interface**, **cacheable** responses, a **client-server** split and a **layered system**.
+- What makes an API truly RESTful are a few **constraints**.
+  - The most important one is that it's **stateless**: every request carries everything the server needs, like the auth token, so any instance can handle it and the API **scales easily**.
+  - The others are a **uniform interface**, **cacheable** responses, a **client-server** split and a **layered system**.
 
 **Key points:**
-- **Resources and URIs**: each business entity is exposed as a **resource** with a stable URI, such as `/api/products/{id}`. The URI identifies **what** is being accessed, and the **HTTP method** defines the operation, so actions never appear in the path.
+- **Resources and URLs**:
+  - Each thing the API offers, like a product, is a **resource** with its own URL, such as `/api/products/{id}`.
+  - The URL says **what** you're working with, and the **HTTP method** says **what to do** with it.
+  - So verbs like `/getProduct` don't belong in the path.
 ```http
 GET    /api/products        → 200 OK           (list)
 GET    /api/products/1      → 200 OK           (single resource)
@@ -19,31 +28,53 @@ DELETE /api/products/1      → 204 No Content
 GET    /api/products?page=0&size=20&sort=price   (filtering and paging via query params)
 ```
 
-- **Representations**: clients never handle a resource directly; they exchange a **representation** of its state, typically **JSON**. The format is negotiated through the **`Accept`** and **`Content-Type`** headers, and in Spring this is handled by **`HttpMessageConverter`s**.
+- **Representations**:
+  - The client never gets the product object itself, only a **copy of its data** in some format, usually **JSON**.
+  - That copy is called a **representation**.
+  - The **`Content-Type`** header says what format is being sent, and **`Accept`** says what format the client wants back.
+  - In Spring, **`HttpMessageConverter`s** do the conversion.
 
-- **Statelessness**: the server holds **no client session** between requests, so every request is **self-contained** and carries its own credentials, usually a token in the **`Authorization`** header. This is what enables **horizontal scaling**, because any instance behind the load balancer can serve any request.
+- **Stateless**:
+  - The server **doesn't remember** the client between requests.
+  - Each request brings everything it needs, usually a token in the **`Authorization`** header.
+  - So if there are three copies of the app behind a load balancer, **any copy can answer any request**, and adding more copies is easy.
 
-- **Uniform interface**: all resources follow the **same method semantics and status codes**. Clients, proxies and gateways can therefore rely on standard HTTP behaviour; for example, a **GET is safe** and can be retried or cached without side effects.
+- **Uniform interface**:
+  - Every resource follows the **same rules**: GET always reads, DELETE always removes, 404 always means "not found".
+  - Because of that, clients, proxies and gateways know how to treat any request.
+  - For example, they know a **GET is safe** to retry or cache.
 
-- **Cacheability**: responses explicitly state whether and how long they may be cached, using **`Cache-Control`** and **`ETag`**. This reduces **latency** and **server load** for frequently read data.
+- **Cacheable**:
+  - A response says whether it may be cached and for how long, with headers like **`Cache-Control`** and **`ETag`**.
+  - Then data that's read often doesn't have to come from the server every time, which makes the API **faster** and the server **less busy**.
 
-- **Client–server and layered system**: separating client and server lets the **frontend and backend evolve independently**. Intermediaries such as an **API gateway, load balancer or CDN** can be added transparently, without the client being aware of them. **Code on demand** is the sixth constraint and the only **optional** one.
+- **Client–server and layered system**:
+  - The frontend and backend are separate, so each can **change on its own**.
+  - Things like an **API gateway, load balancer or CDN** can sit in between without the client noticing.
+  - **Code on demand** (the server sending runnable code) is the sixth rule and the only **optional** one.
 
 **Follow-ups:**
 
 ### Q: When would you not use REST?
 - **GraphQL** fits when clients need **flexible queries** and want exactly the fields they ask for in one call, like a mobile app with many screens.
 
-- **gRPC** fits **fast service-to-service** calls, using binary Protobuf and HTTP/2. **Messaging** (Kafka, RabbitMQ) fits when the caller **doesn't need an immediate answer**. REST stays the default for **public and CRUD-style APIs**.
+- **gRPC** fits **fast service-to-service** calls, using binary Protobuf and HTTP/2.
+  - **Messaging** (Kafka, RabbitMQ) fits when the caller **doesn't need an immediate answer**.
+  - REST stays the default for **public and CRUD-style APIs**.
 
 ## REST 2 — Safe vs idempotent methods; why idempotency matters
 
 **Answer:**
-- A **safe** method is **read-only**: it must not change any state on the server. **GET, HEAD and OPTIONS** are safe.
+- A **safe** method is **read-only**: it must not change any state on the server.
+  - **GET, HEAD and OPTIONS** are safe.
 
-- An **idempotent** method gives the **same server state** whether the request is sent **once or many times**. All safe methods are idempotent, and so are **PUT** and **DELETE**. **POST** is not idempotent, and **PATCH** isn't guaranteed to be.
+- An **idempotent** method gives the **same server state** whether the request is sent **once or many times**.
+  - All safe methods are idempotent, and so are **PUT** and **DELETE**.
+  - **POST** is not idempotent, and **PATCH** isn't guaranteed to be.
 
-- This matters because networks fail, and clients, gateways and HTTP libraries **retry requests automatically**. Retrying an idempotent request is harmless. Retrying a POST can create a **duplicate order or a double payment**, so POST needs extra protection, such as an **idempotency key**.
+- This matters because networks fail, and clients, gateways and HTTP libraries **retry requests automatically**.
+  - Retrying an idempotent request is harmless.
+  - Retrying a POST can create a **duplicate order or a double payment**, so POST needs extra protection, such as an **idempotency key**.
 
 **Key points:**
 - **Method overview**:
@@ -56,9 +87,13 @@ GET    /api/products?page=0&size=20&sort=price   (filtering and paging via query
 | POST | No | No |
 | PATCH | No | Not guaranteed |
 
-- **Idempotency is about server state, not the response**: the first `DELETE /api/products/3` returns **204**, and a repeat returns **404**. The method is still idempotent, because after both calls the product is **gone**.
+- **Idempotency is about server state, not the response**:
+  - The first `DELETE /api/products/3` returns **204**, and a repeat returns **404**.
+  - The method is still idempotent, because after both calls the product is **gone**.
 
-- **Why PUT is idempotent and POST isn't**: PUT **replaces** the resource with the state in the request, so repeating it yields the same result. POST **creates a new resource** each time, so two identical POSTs produce **two records**.
+- **Why PUT is idempotent and POST isn't**:
+  - PUT **replaces** the resource with the state in the request, so repeating it yields the same result.
+  - POST **creates a new resource** each time, so two identical POSTs produce **two records**.
 ```http
 PUT  /api/products/1  {"name":"Keyboard","price":39.99}   → same product, same state every time
 POST /api/products    {"name":"Monitor","price":199.99}   → id 3, then id 4 on retry
@@ -66,30 +101,39 @@ POST /api/products    {"name":"Monitor","price":199.99}   → id 3, then id 4 on
 
 - **PATCH depends on the operation**: "set the price to 39.99" is idempotent, while "**increase stock by 5**" is not, because each repeat changes the result.
 
-- **Retries in practice**: HTTP clients, API gateways and resilience libraries like **Resilience4j** retry **idempotent methods** safely. POST should **never be retried blindly**.
+- **Retries in practice**:
+  - HTTP clients, API gateways and resilience libraries like **Resilience4j** retry **idempotent methods** safely.
+  - POST should **never be retried blindly**.
 
 **Follow-ups:**
 
 ### Q: How do you make a POST safe to retry?
-- The client sends a unique **`Idempotency-Key`** header with the request. The server **stores the key with the result**, and if the same key arrives again it **returns the stored response** instead of creating a new record.
+- The client sends a unique **`Idempotency-Key`** header with the request.
+  - The server **stores the key with the result**, and if the same key arrives again it **returns the stored response** instead of creating a new record.
 
-- This is how payment APIs like **Stripe** prevent double charges. It's covered in detail in REST 4.
+- This is how payment APIs like **Stripe** prevent double charges.
+  - It's covered in detail in REST 4.
 
 ---
 
 ### Q: Why should a GET endpoint never change data?
-- Because everyone in the chain treats GET as safe. **Browsers prefetch** links, **crawlers** follow them, and **caches and retries** may repeat them.
+- Because everyone in the chain treats GET as safe.
+  - **Browsers prefetch** links, **crawlers** follow them, and **caches and retries** may repeat them.
 
-- An endpoint like `GET /orders/42/cancel` could therefore cancel orders **without any user action**. State changes belong in **POST, PUT, PATCH or DELETE**.
+- An endpoint like `GET /orders/42/cancel` could therefore cancel orders **without any user action**.
+  - State changes belong in **POST, PUT, PATCH or DELETE**.
 
 ## REST 3 — PUT vs PATCH vs POST
 
 **Answer:**
-- **POST** creates a **new** resource. Each call creates another one, so it's **not idempotent**.
+- **POST** creates a **new** resource.
+  - Each call creates another one, so it's **not idempotent**.
 
-- **PUT** **replaces the whole** resource. Fields you don't send are lost, and repeating it gives the same result, so it's **idempotent**.
+- **PUT** **replaces the whole** resource.
+  - Fields you don't send are lost, and repeating it gives the same result, so it's **idempotent**.
 
-- **PATCH** **updates only the fields you send**. Everything else stays the same.
+- **PATCH** **updates only the fields you send**.
+  - Everything else stays the same.
 
 **Key points:**
 - **Comparison**:
@@ -124,7 +168,8 @@ PATCH /api/products/1  {"price":39.99}   → {"id":1,"name":"Keyboard","price":3
 
 - The fix is an **idempotency key**: the client generates a unique ID (usually a **UUID**) and sends it in an **`Idempotency-Key`** header.
 
-- The server **stores the key with the result**. If the same key arrives again, it **returns the stored result** instead of processing the request a second time.
+- The server **stores the key with the result**.
+  - If the same key arrives again, it **returns the stored result** instead of processing the request a second time.
 
 **Key points:**
 - **Flow**:
@@ -138,18 +183,26 @@ Idempotency-Key: 7f3c9a2e-1b4d-4e8f-9a6b-2c5d8e1f0a3b
 {"customerEmail":"alice@shoplite.com","product":"keyboard"}
 ```
 
-- **The client reuses the same key for retries**, and a **new action gets a new key**. If the client generated a new key on every retry, the protection would be gone.
+- **The client reuses the same key for retries**, and a **new action gets a new key**.
+  - If the client generated a new key on every retry, the protection would be gone.
 
-- **Where to store keys**: in production, a **database table with a unique constraint** on the key, or **Redis**, with an **expiry** (for example 24 hours). An in-memory map works only for a single instance and is lost on restart.
+- **Where to store keys**:
+  - In production, a **database table with a unique constraint** on the key, or **Redis**, with an **expiry** (for example 24 hours).
+  - An in-memory map works only for a single instance and is lost on restart.
 
-- **Concurrent duplicates**: two identical requests can arrive **at the same moment**. The check-and-save must be **atomic**, such as a DB unique constraint or Redis `SET NX`, so only one of them is processed.
+- **Concurrent duplicates**:
+  - Two identical requests can arrive **at the same moment**.
+  - The check-and-save must be **atomic**, such as a DB unique constraint or Redis `SET NX`, so only one of them is processed.
 
-- **Same key with a different body**: this is a client bug. The server should reject it, typically with **422 Unprocessable Content**, instead of returning the old result.
+- **Same key with a different body**:
+  - This is a client bug.
+  - The server should reject it, typically with **422 Unprocessable Content**, instead of returning the old result.
 
 **Follow-ups:**
 
 ### Q: Why not just detect duplicates by comparing the order details?
-- Two orders with the **same details can be legitimate**, for example a customer buying the same keyboard twice on purpose. Only the client knows whether a request is a **retry or a new action**, and the idempotency key is how it tells the server.
+- Two orders with the **same details can be legitimate**, for example a customer buying the same keyboard twice on purpose.
+  - Only the client knows whether a request is a **retry or a new action**, and the idempotency key is how it tells the server.
 
 ---
 
@@ -161,7 +214,8 @@ Idempotency-Key: 7f3c9a2e-1b4d-4e8f-9a6b-2c5d8e1f0a3b
 ## REST 5 — Key status codes
 
 **Answer:**
-- Status codes tell the client **what happened** without it having to read the body. **2xx** means success, **4xx** means the **client** made a mistake, and **5xx** means the **server** failed.
+- Status codes tell the client **what happened** without it having to read the body.
+  - **2xx** means success, **4xx** means the **client** made a mistake, and **5xx** means the **server** failed.
 
 - The ones I use most are **200** OK, **201** Created, **204** No Content, **400** Bad Request, **401** Unauthorized, **403** Forbidden, **404** Not Found, **409** Conflict, and **500** Internal Server Error.
 
@@ -183,21 +237,29 @@ Idempotency-Key: 7f3c9a2e-1b4d-4e8f-9a6b-2c5d8e1f0a3b
 | **422** Unprocessable Content | Valid JSON, but breaks business rules | Quantity is negative |
 | **500** Internal Server Error | Unexpected server bug | Unhandled exception |
 
-- **401 vs 403**: **401** is about **authentication** (who are you?), so the fix is to log in or send a valid token. **403** is about **authorization** (what may you do?), so logging in again won't help.
+- **401 vs 403**:
+  - **401** is about **authentication** (who are you?), so the fix is to log in or send a valid token.
+  - **403** is about **authorization** (what may you do?), so logging in again won't help.
 
-- **400 vs 422**: **400** means the server **couldn't read** the request, such as broken JSON or a wrong type. **422** means it **could read it**, but the data **fails validation or business rules**. Spring returns **400** for validation errors by default, and many teams keep it that way.
+- **400 vs 422**:
+  - **400** means the server **couldn't read** the request, such as broken JSON or a wrong type.
+  - **422** means it **could read it**, but the data **fails validation or business rules**.
+  - Spring returns **400** for validation errors by default, and many teams keep it that way.
 
 - **A missing resource must be 404, not 500**: a 500 tells the client "the server is broken" and triggers alerts, when really the client asked for something that **doesn't exist**.
 
 **Follow-ups:**
 
 ### Q: Why not always return 200 with an error message in the body?
-- Clients, **gateways, monitoring and retry logic** all rely on the status code. A "200 with an error" looks successful to all of them, so failures go **unnoticed** and caches may even **store the error**.
+- Clients, **gateways, monitoring and retry logic** all rely on the status code.
+  - A "200 with an error" looks successful to all of them, so failures go **unnoticed** and caches may even **store the error**.
 
 ---
 
 ### Q: When would you return 404 instead of 403?
-- When even **revealing that the resource exists** is a security risk. For example, if a user asks for another customer's order, returning **404** hides that the order exists at all. GitHub does this for private repositories.
+- When even **revealing that the resource exists** is a security risk.
+  - For example, if a user asks for another customer's order, returning **404** hides that the order exists at all.
+  - GitHub does this for private repositories.
 
 ## REST 6 — @RestController vs @Controller + @ResponseBody
 
@@ -206,7 +268,8 @@ Idempotency-Key: 7f3c9a2e-1b4d-4e8f-9a6b-2c5d8e1f0a3b
 
 - With plain **`@Controller`**, a returned String is treated as a **view name**, such as a Thymeleaf template, and Spring renders an **HTML page**.
 
-- With **`@ResponseBody`** (or `@RestController`), the return value is **written directly into the response body**, as JSON for objects or plain text for Strings. That's what REST APIs need.
+- With **`@ResponseBody`** (or `@RestController`), the return value is **written directly into the response body**, as JSON for objects or plain text for Strings.
+  - That's what REST APIs need.
 
 **Key points:**
 - **Same method, different result**:
@@ -224,25 +287,33 @@ class ApiController {
 }
 ```
 
-- **Who converts the return value**: with `@ResponseBody`, Spring uses an **`HttpMessageConverter`**. **Jackson** turns objects into **JSON**, and Strings are written as **plain text**.
+- **Who converts the return value**:
+  - With `@ResponseBody`, Spring uses an **`HttpMessageConverter`**.
+  - **Jackson** turns objects into **JSON**, and Strings are written as **plain text**.
 
-- **When to use which**: **`@RestController`** for **REST APIs** (JSON), and **`@Controller`** for **server-rendered web pages** (Thymeleaf, JSP). In modern apps with a React or Angular frontend, almost all controllers are `@RestController`.
+- **When to use which**:
+  - **`@RestController`** for **REST APIs** (JSON), and **`@Controller`** for **server-rendered web pages** (Thymeleaf, JSP).
+  - In modern apps with a React or Angular frontend, almost all controllers are `@RestController`.
 
 - **Mixing in one class**: a `@Controller` can still return data from a single method by putting **`@ResponseBody` on that method only**.
 
 **Follow-ups:**
 
 ### Q: What happens if you forget @ResponseBody on a @Controller method that returns a String?
-- Spring treats the String as a **view name** and tries to find a template with that name. If there's no template engine, it fails with a **"Circular view path"** error and a **500**, because it tries to forward back to the same URL.
+- Spring treats the String as a **view name** and tries to find a template with that name.
+  - If there's no template engine, it fails with a **"Circular view path"** error and a **500**, because it tries to forward back to the same URL.
 
 ## REST 7 — @PathVariable vs @RequestParam vs @RequestBody vs @RequestHeader; @RequestMapping shortcuts, consumes/produces
 
 **Answer:**
-- **`@PathVariable`** reads a value from the **URL path** and identifies **which resource**, as in `/products/{id}`. **`@RequestParam`** reads **query parameters**, as in `?name=key&maxPrice=50`, usually for **filtering, sorting and paging**.
+- **`@PathVariable`** reads a value from the **URL path** and identifies **which resource**, as in `/products/{id}`.
+  - **`@RequestParam`** reads **query parameters**, as in `?name=key&maxPrice=50`, usually for **filtering, sorting and paging**.
 
-- **`@RequestBody`** converts the **JSON body** into a Java object, for POST, PUT and PATCH. **`@RequestHeader`** reads an **HTTP header**, such as `Idempotency-Key` or `Authorization`.
+- **`@RequestBody`** converts the **JSON body** into a Java object, for POST, PUT and PATCH.
+  - **`@RequestHeader`** reads an **HTTP header**, such as `Idempotency-Key` or `Authorization`.
 
-- **`@GetMapping`, `@PostMapping`** and the others are **shortcuts** for `@RequestMapping(method = ...)`. **`consumes`** restricts which request **Content-Type** a method accepts, and **`produces`** declares which response format it returns.
+- **`@GetMapping`, `@PostMapping`** and the others are **shortcuts** for `@RequestMapping(method = ...)`.
+  - **`consumes`** restricts which request **Content-Type** a method accepts, and **`produces`** declares which response format it returns.
 
 **Key points:**
 - **`@PathVariable`**: reads part of the URL path.
@@ -296,18 +367,28 @@ ResponseEntity<Product> replace(@PathVariable Long id,
                                 @RequestBody UpdateProductRequest body) { ... }
 ```
 
-- **Required by default**: `@PathVariable`, `@RequestParam`, `@RequestHeader` and `@RequestBody` are all **required** unless I set **`required = false`** or a **`defaultValue`**. A missing required value gives **400 Bad Request**.
+- **Required by default**:
+  - `@PathVariable`, `@RequestParam`, `@RequestHeader` and `@RequestBody` are all **required** unless I set **`required = false`** or a **`defaultValue`**.
+  - A missing required value gives **400 Bad Request**.
 
-- **Path vs query, the rule of thumb**: the **path identifies** a resource (`/products/1`), and the **query filters** a collection (`/products?maxPrice=50`). Filters belong in the query because they're **optional** and can be **combined**.
+- **Path vs query, the rule of thumb**:
+  - The **path identifies** a resource (`/products/1`), and the **query filters** a collection (`/products?maxPrice=50`).
+  - Filters belong in the query because they're **optional** and can be **combined**.
 
-- **consumes and produces**: `consumes = "application/json"` makes Spring reject other request types with **415 Unsupported Media Type**. `produces = "application/json"` makes it reject clients that only `Accept` other formats with **406 Not Acceptable**.
+- **consumes and produces**:
+  - `consumes = "application/json"` makes Spring reject other request types with **415 Unsupported Media Type**.
+  - `produces = "application/json"` makes it reject clients that only `Accept` other formats with **406 Not Acceptable**.
 
-- **Shortcuts**: `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping` and `@DeleteMapping` are cleaner than `@RequestMapping(method = RequestMethod.GET)`. **`@RequestMapping`** on the **class** sets the shared base path, such as `/api/products`.
+- **Shortcuts**:
+  - `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping` and `@DeleteMapping` are cleaner than `@RequestMapping(method = RequestMethod.GET)`.
+  - **`@RequestMapping`** on the **class** sets the shared base path, such as `/api/products`.
 
 **Follow-ups:**
 
 ### Q: Why does `@PathVariable Long id` sometimes fail with "parameter name information not available"?
-- Without an explicit name like `@PathVariable("id")`, Spring reads the **Java parameter name**, which needs the **`-parameters`** compiler flag. The Spring Boot parent POM sets it, but some IDE or custom builds don't. **Spring 6.1** removed the old fallback, so this error became more common after upgrading. It appears **at request time** as a 500.
+- Without a name like `@PathVariable("id")`, Spring uses the **Java parameter name**, and it can only see that name if the code was compiled with the **`-parameters`** flag.
+  - The Spring Boot parent POM sets it, but some IDE or custom builds don't.
+  - The error shows up **when the request arrives**, as a 500.
 
 ## REST 8 — ResponseEntity vs @ResponseStatus
 
@@ -316,7 +397,8 @@ ResponseEntity<Product> replace(@PathVariable Long id,
 
 - **`@ResponseStatus`** sets a **fixed status** with an annotation, either on a **controller method** or on an **exception class**.
 
-- I use **`ResponseEntity`** when the status **depends on logic** or I need **headers**, like **201 + Location**. I use **`@ResponseStatus`** for simple cases, like a DELETE that always returns **204**, or an exception that always means **404**.
+- I use **`ResponseEntity`** when the status **depends on logic** or I need **headers**, like **201 + Location**.
+  - I use **`@ResponseStatus`** for simple cases, like a DELETE that always returns **204**, or an exception that always means **404**.
 
 **Key points:**
 - **ResponseEntity**: status and headers are chosen in code.
@@ -350,21 +432,28 @@ class ProductNotFoundException extends RuntimeException { ... }
 | Code style | More verbose | Cleaner method signatures |
 | Best for | 201 + Location, conditional status | 204 on DELETE, exception → 404 |
 
-- **Third option, `ResponseStatusException`**: `throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found")` sets the status **without a custom exception class**. It's handy for quick cases, but it ties the code to HTTP.
+- **Third option, `ResponseStatusException`**:
+  - `throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found")` sets the status **without a custom exception class**.
+  - It's handy for quick cases, but it ties the code to HTTP.
 
 **Follow-ups:**
 
 ### Q: Is @ResponseStatus on exceptions a good practice in larger apps?
-- It's fine for simple apps, but it puts **HTTP details into domain exceptions**. Larger apps usually throw **plain domain exceptions** and map them to status codes in **one central `@RestControllerAdvice`**, which also returns a consistent **ProblemDetail** body (REST 13).
+- It's fine for simple apps, but it puts **HTTP details into domain exceptions**.
+  - Larger apps usually throw **plain domain exceptions** and map them to status codes in **one central `@RestControllerAdvice`**, which also returns a consistent **ProblemDetail** body (REST 13).
 
 ## REST 9 — HttpMessageConverter and content negotiation
 
 **Answer:**
-- An **`HttpMessageConverter`** converts between **Java objects and the HTTP body**. It **reads** the request body into an object for `@RequestBody`, and **writes** the return value into the response for `@ResponseBody`.
+- An **`HttpMessageConverter`** converts between **Java objects and the HTTP body**.
+  - It **reads** the request body into an object for `@RequestBody`, and **writes** the return value into the response for `@ResponseBody`.
 
-- Spring picks the converter based on the **headers**. The request's **`Content-Type`** says what format is being **sent**, and the **`Accept`** header says what format the client wants **back**. Choosing the response format this way is called **content negotiation**.
+- Spring picks the converter based on the **headers**.
+  - The request's **`Content-Type`** says what format is being **sent**, and the **`Accept`** header says what format the client wants **back**.
+  - Choosing the response format this way is called **content negotiation**.
 
-- Spring Boot **auto-registers converters** based on the classpath. **Jackson** for JSON is always there with the web starter, and adding the **Jackson XML** library automatically enables XML too, **without any code changes**.
+- Spring Boot **auto-registers converters** based on the classpath.
+  - **Jackson** for JSON is always there with the web starter, and adding the **Jackson XML** library automatically enables XML too, **without any code changes**.
 
 **Key points:**
 - **Common converters**:
@@ -376,16 +465,21 @@ class ProductNotFoundException extends RuntimeException { ... }
 | `JacksonXmlHttpMessageConverter` | Objects ↔ **XML** (when the XML library is present) |
 | `ByteArrayHttpMessageConverter` | `byte[]` ↔ files, binary data |
 
-- **How the response format is chosen**: Spring compares the client's **`Accept`** header with what the method can **`produce`** and what the converters support, then uses the **best match**. If nothing matches, it returns **406 Not Acceptable**.
+- **How the response format is chosen**:
+  - Spring compares the client's **`Accept`** header with what the method can **`produce`** and what the converters support, then uses the **best match**.
+  - If nothing matches, it returns **406 Not Acceptable**.
 ```http
 GET /api/products/1   Accept: application/json  →  {"id":1,"name":"Keyboard",...}
 GET /api/products/1   Accept: application/xml   →  <Product><id>1</id>...</Product>
 GET /api/products/1   Accept: text/csv          →  406 Not Acceptable
 ```
 
-- **Reading the request**: for `@RequestBody`, Spring picks the converter that matches the request's **`Content-Type`**. If none can read it, or `consumes` rejects it, the result is **415 Unsupported Media Type**.
+- **Reading the request**:
+  - For `@RequestBody`, Spring picks the converter that matches the request's **`Content-Type`**.
+  - If none can read it, or `consumes` rejects it, the result is **415 Unsupported Media Type**.
 
-- **Enabling XML in Boot** takes just one dependency. Boot sees the library and **registers the XML converter automatically**.
+- **Enabling XML in Boot** takes just one dependency.
+  - Boot sees the library and **registers the XML converter automatically**.
 ```xml
 <dependency>
     <groupId>tools.jackson.dataformat</groupId>
@@ -393,26 +487,32 @@ GET /api/products/1   Accept: text/csv          →  406 Not Acceptable
 </dependency>
 ```
 
-- **What changed in Boot 4 / Spring 7**: the default is now **Jackson 3**, with the package `tools.jackson` instead of `com.fasterxml.jackson`. The converter `MappingJackson2HttpMessageConverter` is replaced by **`JacksonJsonHttpMessageConverter`**.
+- **What changed in Boot 4 / Spring 7**:
+  - The default is now **Jackson 3**, with the package `tools.jackson` instead of `com.fasterxml.jackson`.
+  - The converter `MappingJackson2HttpMessageConverter` is replaced by **`JacksonJsonHttpMessageConverter`**.
 
 **Follow-ups:**
 
 ### Q: How do you customize JSON output, for example date format or ignoring nulls?
-- Usually through **properties**, such as `spring.jackson.default-property-inclusion: non_null`, or **annotations** on the DTO like `@JsonIgnore` and `@JsonProperty`. For more control, I define a **customizer bean** that adjusts Boot's auto-configured mapper, instead of replacing the whole converter.
+- Usually through **properties**, such as `spring.jackson.default-property-inclusion: non_null`, or **annotations** on the DTO like `@JsonIgnore` and `@JsonProperty`.
+  - For more control, I define a **customizer bean** that adjusts Boot's auto-configured mapper, instead of replacing the whole converter.
 
 ---
 
 ### Q: Why does a String return value come back as text/plain and not JSON?
-- **`StringHttpMessageConverter`** is earlier in the converter list than Jackson, and it handles `String`, so it **writes the text as-is**. That's why returning `"hello"` gives plain text, while returning an object gives JSON.
+- **`StringHttpMessageConverter`** is earlier in the converter list than Jackson, and it handles `String`, so it **writes the text as-is**.
+  - That's why returning `"hello"` gives plain text, while returning an object gives JSON.
 
 ## REST 10 — Request flow through DispatcherServlet
 
 **Answer:**
 - **`DispatcherServlet`** is Spring MVC's **front controller**: every HTTP request goes through this **one servlet**, which routes it to the right controller method.
 
-- It asks a **`HandlerMapping`** which controller method matches the URL and HTTP method. It then uses a **`HandlerAdapter`** to **call** that method, after resolving its arguments like `@PathVariable` and `@RequestBody`.
+- It asks a **`HandlerMapping`** which controller method matches the URL and HTTP method.
+  - It then uses a **`HandlerAdapter`** to **call** that method, after resolving its arguments like `@PathVariable` and `@RequestBody`.
 
-- The return value is written to the response by an **`HttpMessageConverter`**, such as Jackson for JSON. If anything throws, a **`HandlerExceptionResolver`** turns the exception into an error response.
+- The return value is written to the response by an **`HttpMessageConverter`**, such as Jackson for JSON.
+  - If anything throws, a **`HandlerExceptionResolver`** turns the exception into an error response.
 
 **Key points:**
 - **The flow, step by step**:
@@ -439,24 +539,29 @@ Client ← Filters ← HttpMessageConverter (JSON) ←──────── r
 | **HttpMessageConverter** | Java object ↔ JSON/XML |
 | **HandlerExceptionResolver** | Exception → error response |
 
-- **REST vs server-rendered pages**: with **`@RestController`**, the converter writes the body directly. With a plain **`@Controller`** returning a view name, a **`ViewResolver`** finds a template instead, which is the step REST APIs skip.
+- **REST vs server-rendered pages**:
+  - With **`@RestController`**, the converter writes the body directly.
+  - With a plain **`@Controller`** returning a view name, a **`ViewResolver`** finds a template instead, which is the step REST APIs skip.
 
 - **Seeing it live**: setting `logging.level.org.springframework.web: DEBUG` logs every step, including the mapped method, the chosen media type, and the response status.
 
 **Follow-ups:**
 
 ### Q: Who registers the DispatcherServlet in Spring Boot?
-- Boot's **auto-configuration** creates it and maps it to **`/`**, so it receives every request. Before Boot, it had to be declared manually in **`web.xml`** or a `WebApplicationInitializer`.
+- Boot's **auto-configuration** creates it and maps it to **`/`**, so it receives every request.
+  - Before Boot, it had to be declared manually in **`web.xml`** or a `WebApplicationInitializer`.
 
 ---
 
 ### Q: Where do filters and interceptors fit in this flow?
-- **Filters** run **before** the `DispatcherServlet`, at the servlet level, so they see every request, including static files and errors. **Interceptors** run **inside** Spring MVC, around the controller method, after the `HandlerMapping` has picked it (REST 12).
+- **Filters** run **before** the `DispatcherServlet`, at the servlet level, so they see every request, including static files and errors.
+  - **Interceptors** run **inside** Spring MVC, around the controller method, after the `HandlerMapping` has picked it (REST 12).
 
 ## REST 11 — Why DTOs instead of exposing entities
 
 **Answer:**
-- A **DTO** (Data Transfer Object) is a simple class, usually a **Java record**, that defines exactly **what the API sends and receives**. It's kept separate from the **entity**, which is how data is stored in the database.
+- A **DTO** (Data Transfer Object) is a simple class, usually a **Java record**, that defines exactly **what the API sends and receives**.
+  - It's kept separate from the **entity**, which is how data is stored in the database.
 
 - Returning entities directly **leaks internal fields** (cost price, password hash, internal flags) and **ties the API to the database schema**, so renaming a column breaks clients.
 
@@ -474,32 +579,47 @@ public record ProductResponse(Long id, String name, BigDecimal price) {         
 }
 ```
 
-- **Request DTOs prevent over-posting**: if the controller accepted the entity in `@RequestBody`, a client could send `"costPrice": 0` or `"id": 5` and **overwrite fields** it should never touch. A request DTO like `CreateProductRequest(name, price)` only **has the allowed fields**.
+- **Request DTOs prevent over-posting**:
+  - If the controller accepted the entity in `@RequestBody`, a client could send `"costPrice": 0` or `"id": 5` and **overwrite fields** it should never touch.
+  - A request DTO like `CreateProductRequest(name, price)` only **has the allowed fields**.
 
 - **JPA-specific problems with exposing entities**: Jackson serializing **lazy-loaded** relations triggers **extra queries** or a `LazyInitializationException`, and **bidirectional** relations (Order ↔ OrderItem) cause **infinite recursion** in JSON.
 
-- **Separate DTOs per use case**: create, update and response often need **different fields**. For example, the client never sends an `id` on create, but always gets one back. That's why ShopLite has `CreateProductRequest`, `UpdateProductRequest` and `ProductResponse`.
+- **Separate DTOs per use case**:
+  - Create, update and response often need **different fields**.
+  - For example, the client never sends an `id` on create, but always gets one back.
+  - That's why ShopLite has `CreateProductRequest`, `UpdateProductRequest` and `ProductResponse`.
 
-- **Mapping**: for small apps, a **static `from()` method** on the record is enough. Larger codebases often use **MapStruct**, which generates the mapping code at compile time.
+- **Mapping**:
+  - For small apps, a **static `from()` method** on the record is enough.
+  - Larger codebases often use **MapStruct**, which generates the mapping code at compile time.
 
 **Follow-ups:**
 
 ### Q: Isn't writing DTOs and mappers just extra boilerplate?
-- It's a small cost for a **stable, secure API**. **Java records** make DTOs a single line each, and the mapping is usually a few lines. For a tiny internal tool, returning entities can be acceptable, but for a public or long-lived API, DTOs are the standard.
+- It's a small cost for a **stable, secure API**.
+  - **Java records** make DTOs a single line each, and the mapping is usually a few lines.
+  - For a tiny internal tool, returning entities can be acceptable, but for a public or long-lived API, DTOs are the standard.
 
 ---
 
 ### Q: Where should the mapping happen: controller or service?
-- Both are common. Many teams map in the **service**, so the service returns DTOs and the entity **never leaves the service layer**, which also avoids lazy-loading issues outside the transaction. Others keep services entity-based and map in the **controller**. What matters is that entities **never reach the JSON response**.
+- Both are common.
+  - Many teams map in the **service**, so the service returns DTOs and the entity **never leaves the service layer**, which also avoids lazy-loading issues outside the transaction.
+  - Others keep services entity-based and map in the **controller**.
+  - What matters is that entities **never reach the JSON response**.
 
 ## REST 12 — Filter vs HandlerInterceptor vs AOP
 
 **Answer:**
-- A **Filter** is a **Servlet-level** component that runs **before the request reaches Spring MVC**. It sees **every request**, including static files and requests rejected by security, and works with the raw request and response.
+- A **Filter** is a **Servlet-level** component that runs **before the request reaches Spring MVC**.
+  - It sees **every request**, including static files and requests rejected by security, and works with the raw request and response.
 
-- A **HandlerInterceptor** runs **inside Spring MVC**, around the **controller method**, after Spring has picked which method will handle the request. It **knows the handler**, meaning the controller class and method.
+- A **HandlerInterceptor** runs **inside Spring MVC**, around the **controller method**, after Spring has picked which method will handle the request.
+  - It **knows the handler**, meaning the controller class and method.
 
-- **AOP** (an **`@Aspect`**) wraps **any Spring bean method**, such as services and repositories, not just web requests. It knows nothing about HTTP but sees the **method arguments and return value**.
+- **AOP** (an **`@Aspect`**) wraps **any Spring bean method**, such as services and repositories, not just web requests.
+  - It knows nothing about HTTP but sees the **method arguments and return value**.
 
 **Key points:**
 - **Order of execution**:
@@ -516,7 +636,9 @@ Response ← Filter ← Interceptor.afterCompletion ←────────�
 | Sees | Every request | Only controller requests | Only matching methods |
 | Used for | Security, request ID | Per-endpoint checks, timing | Transactions, caching, auditing |
 
-- **Filter**: extend **`OncePerRequestFilter`** so it runs exactly **once per request**, and register it as a `@Component`. **Spring Security itself is a chain of filters**, which is why security rejects requests before any controller runs.
+- **Filter**:
+  - Extend **`OncePerRequestFilter`** so it runs exactly **once per request**, and register it as a `@Component`.
+  - **Spring Security itself is a chain of filters**, which is why security rejects requests before any controller runs.
 ```java
 @Component
 class RequestIdFilter extends OncePerRequestFilter {
@@ -527,31 +649,42 @@ class RequestIdFilter extends OncePerRequestFilter {
 }
 ```
 
-- **Interceptor**: implement **`HandlerInterceptor`**, with **`preHandle`** before the controller (return `false` to stop the request), **`postHandle`** after it, and **`afterCompletion`** at the very end. Register it with a **`WebMvcConfigurer`**, optionally for specific paths only.
+- **Interceptor**:
+  - Implement **`HandlerInterceptor`**, with **`preHandle`** before the controller (return `false` to stop the request), **`postHandle`** after it, and **`afterCompletion`** at the very end.
+  - Register it with a **`WebMvcConfigurer`**, optionally for specific paths only.
 ```java
 registry.addInterceptor(loggingInterceptor).addPathPatterns("/api/**");
 ```
 
-- **Rule of thumb**: if it's about **HTTP in general**, use a **Filter**. If it needs to know **which controller method** runs, use an **Interceptor**. If it's **business logic that cuts across services**, like transactions or auditing, use **AOP**.
+- **Rule of thumb**:
+  - If it's about **HTTP in general**, use a **Filter**.
+  - If it needs to know **which controller method** runs, use an **Interceptor**.
+  - If it's **business logic that cuts across services**, like transactions or auditing, use **AOP**.
 
 **Follow-ups:**
 
 ### Q: Why is Spring Security built on filters and not interceptors?
-- Security must protect **everything**: static files, error pages and even URLs with **no controller**. Filters run **before** Spring MVC, so an unauthenticated request is **rejected early**, before any application code runs.
+- Security must protect **everything**: static files, error pages and even URLs with **no controller**.
+  - Filters run **before** Spring MVC, so an unauthenticated request is **rejected early**, before any application code runs.
 
 ---
 
 ### Q: How do you control the order of multiple filters?
-- With **`@Order`** on the filter class, or by registering it through a **`FilterRegistrationBean`** with `setOrder(...)`. Lower numbers run first. A request-ID filter should use **`Ordered.HIGHEST_PRECEDENCE`** so the ID exists even for requests that **security rejects**.
+- With **`@Order`** on the filter class, or by registering it through a **`FilterRegistrationBean`** with `setOrder(...)`.
+  - Lower numbers run first.
+  - A request-ID filter should use **`Ordered.HIGHEST_PRECEDENCE`** so the ID exists even for requests that **security rejects**.
 
 ## REST 13 — @RestControllerAdvice + @ExceptionHandler returning ProblemDetail (RFC 9457)
 
 **Answer:**
-- **`@RestControllerAdvice`** is a class that handles exceptions for **all controllers in one place**. Inside it, each **`@ExceptionHandler`** method catches a specific exception type and turns it into an HTTP error response.
+- **`@RestControllerAdvice`** is a class that handles exceptions for **all controllers in one place**.
+  - Inside it, each **`@ExceptionHandler`** method catches a specific exception type and turns it into an HTTP error response.
 
-- **`ProblemDetail`** is Spring's class for the standard error format **RFC 9457**. Every error has the same JSON shape, with **`type`, `title`, `status`, `detail`** and **`instance`**, and the content type **`application/problem+json`**.
+- **`ProblemDetail`** is Spring's class for the standard error format **RFC 9457**.
+  - Every error has the same JSON shape, with **`type`, `title`, `status`, `detail`** and **`instance`**, and the content type **`application/problem+json`**.
 
-- Together they give clean code and consistent errors. Controllers and services just **throw domain exceptions**, the advice maps them to the right status, and clients always get the **same error structure**.
+- Together they give clean code and consistent errors.
+  - Controllers and services just **throw domain exceptions**, the advice maps them to the right status, and clients always get the **same error structure**.
 
 **Key points:**
 - **Handler example**: the domain exception carries no HTTP details, and the advice decides the status and body.
@@ -581,30 +714,42 @@ class GlobalExceptionHandler {
 }
 ```
 
-- **ProblemDetail fields**: **`type`** is a URI identifying the error kind, defaulting to `about:blank`. **`title`** is a short summary, **`status`** is the HTTP code, **`detail`** explains this occurrence, and **`instance`** is the request path. **Custom properties** can be added with `setProperty`.
+- **ProblemDetail fields**:
+  - **`type`** is a URI identifying the error kind, defaulting to `about:blank`.
+  - **`title`** is a short summary, **`status`** is the HTTP code, **`detail`** explains this occurrence, and **`instance`** is the request path.
+  - **Custom properties** can be added with `setProperty`.
 
 - **Spring's own errors as ProblemDetail**: setting **`spring.mvc.problemdetails.enabled: true`** makes built-in errors like 400 (wrong type), 405, 415 and 404 (no such URL) use the same format, so the whole API is consistent.
 
-- **Catch-all for unexpected errors**: an `@ExceptionHandler(Exception.class)` returns a generic **500** ProblemDetail and **logs the stack trace**. The client never sees **internal details** like class names or SQL.
+- **Catch-all for unexpected errors**:
+  - An `@ExceptionHandler(Exception.class)` returns a generic **500** ProblemDetail and **logs the stack trace**.
+  - The client never sees **internal details** like class names or SQL.
 
 **Follow-ups:**
 
 ### Q: Does @RestControllerAdvice catch exceptions thrown in filters?
-- No. It only handles exceptions thrown **inside Spring MVC**, from controllers or anything they call. Exceptions in **filters**, such as Spring Security rejecting a request, happen **before** the DispatcherServlet and are handled by the filter itself or Boot's error page.
+- No.
+  - It only handles exceptions thrown **inside Spring MVC**, from controllers or anything they call.
+  - Exceptions in **filters**, such as Spring Security rejecting a request, happen **before** the DispatcherServlet and are handled by the filter itself or Boot's error page.
 
 ---
 
 ### Q: What's the difference between @ExceptionHandler in a controller and in an advice?
-- In a **controller**, it handles exceptions from **that controller only**. In a **`@RestControllerAdvice`**, it applies **globally** to all controllers. A controller-level handler **takes priority** when both match.
+- In a **controller**, it handles exceptions from **that controller only**.
+  - In a **`@RestControllerAdvice`**, it applies **globally** to all controllers.
+  - A controller-level handler **takes priority** when both match.
 
 ## REST 14 — @Valid / @Validated, custom validators, MethodArgumentNotValidException
 
 **Answer:**
-- I put **Bean Validation annotations** like `@NotBlank`, `@NotNull` and `@Positive` on the request DTO, and **`@Valid`** on the `@RequestBody` parameter. Spring then **validates the input before the controller method runs**.
+- I put **Bean Validation annotations** like `@NotBlank`, `@NotNull` and `@Positive` on the request DTO, and **`@Valid`** on the `@RequestBody` parameter.
+  - Spring then **validates the input before the controller method runs**.
 
-- If validation fails, Spring throws **`MethodArgumentNotValidException`**, and the client gets a **400 Bad Request**. I handle it in my `@RestControllerAdvice` to return a **ProblemDetail** listing **each invalid field** and its message.
+- If validation fails, Spring throws **`MethodArgumentNotValidException`**, and the client gets a **400 Bad Request**.
+  - I handle it in my `@RestControllerAdvice` to return a **ProblemDetail** listing **each invalid field** and its message.
 
-- When the built-in annotations aren't enough, I write a **custom constraint**: an annotation plus a class implementing **`ConstraintValidator`**. **`@Validated`** is Spring's variant, used for **validation groups** and for validating method parameters on **service beans and configuration properties**.
+- When the built-in annotations aren't enough, I write a **custom constraint**: an annotation plus a class implementing **`ConstraintValidator`**.
+  - **`@Validated`** is Spring's variant, used for **validation groups** and for validating method parameters on **service beans and configuration properties**.
 
 **Key points:**
 - **Constraints on the DTO, `@Valid` in the controller**:
@@ -619,13 +764,17 @@ ResponseEntity<ProductResponse> create(@Valid @RequestBody CreateProductRequest 
 
 - **Common annotations**: **`@NotNull`** (not null), **`@NotBlank`** (not null and not just spaces, for Strings), **`@Size`**, **`@Min`/`@Max`**, **`@Positive`**, **`@Email`**, **`@Pattern`** (regex), and **`@Past`/`@Future`** for dates.
 
-- **Returning field errors**: by default the ProblemDetail only says "Invalid request content". Overriding **`handleMethodArgumentNotValid`** in an advice that extends **`ResponseEntityExceptionHandler`** adds a clear **`errors`** map.
+- **Returning field errors**:
+  - By default the ProblemDetail only says "Invalid request content".
+  - Overriding **`handleMethodArgumentNotValid`** in an advice that extends **`ResponseEntityExceptionHandler`** adds a clear **`errors`** map.
 ```json
 { "title": "Validation failed", "status": 400,
   "errors": { "name": "must not be blank", "price": "must be greater than 0" } }
 ```
 
-- **Custom validator**: an annotation marked with **`@Constraint`**, plus the validator class. The validator is a Spring-managed object, so it can even **inject beans**.
+- **Custom validator**:
+  - An annotation marked with **`@Constraint`**, plus the validator class.
+  - The validator is a Spring-managed object, so it can even **inject beans**.
 ```java
 @Constraint(validatedBy = NoHtmlValidator.class)
 public @interface NoHtml { String message() default "must not contain HTML"; ... }
@@ -637,31 +786,45 @@ public class NoHtmlValidator implements ConstraintValidator<NoHtml, String> {
 }
 ```
 
-- **Validating path and query params**: since **Spring 6.1**, constraints directly on `@RequestParam` and `@PathVariable`, like `@PositiveOrZero BigDecimal maxPrice`, are validated **automatically**, with no `@Validated` on the controller. A failure throws **`HandlerMethodValidationException`**, which is also a 400. Older answers say the controller needs `@Validated`, which is **outdated** for controllers.
+- **Validating path and query params**:
+  - Since **Spring 6.1**, constraints directly on `@RequestParam` and `@PathVariable`, like `@PositiveOrZero BigDecimal maxPrice`, are validated **automatically**, with no `@Validated` on the controller.
+  - A failure throws **`HandlerMethodValidationException`**, which is also a 400.
+  - Older answers say the controller needs `@Validated`, which is **outdated** for controllers.
 
 **Follow-ups:**
 
 ### Q: What's the difference between @Valid and @Validated?
-- **`@Valid`** is the **standard Jakarta** annotation. It triggers validation and also **cascades into nested objects**, such as a list of order items inside an order.
+- **`@Valid`** is the **standard Jakarta** annotation.
+  - It triggers validation and also **cascades into nested objects**, such as a list of order items inside an order.
 
-- **`@Validated`** is **Spring's** annotation. It supports **validation groups**, for example different rules for create and update, and it enables method validation on **Spring beans**, like a service method with `@NotNull` parameters or a `@ConfigurationProperties` class.
+- **`@Validated`** is **Spring's** annotation.
+  - It supports **validation groups**, for example different rules for create and update, and it enables method validation on **Spring beans**, like a service method with `@NotNull` parameters or a `@ConfigurationProperties` class.
 
 ---
 
 ### Q: Why validate in the API if the database also has constraints?
-- API validation **fails fast** with a **clear 400 and field messages**, before any business logic runs. A database constraint violation surfaces later as an **ugly 500** or a generic error, after work has already been done. Both are useful, as two layers of protection.
+- API validation **fails fast** with a **clear 400 and field messages**, before any business logic runs.
+  - A database constraint violation surfaces later as an **ugly 500** or a generic error, after work has already been done.
+  - Both are useful, as two layers of protection.
 
 ## REST 15 — API versioning strategies; Spring Framework 7 built-in versioning
 
 **Answer:**
-- I version an API only for **breaking changes**, like removing or renaming a field or changing its type. Adding a new optional field is **backward compatible**, so it doesn't need a new version.
+- I version an API only for **breaking changes**, like removing or renaming a field or changing its type.
+  - Adding a new optional field is **backward compatible**, so it doesn't need a new version.
 
-- There are four common strategies: the **URL path** (`/api/v1/products`), a **request header** (`API-Version: 2`), a **query parameter** (`?version=2`), and a **media type parameter** (`Accept: application/json;version=2`). The path is the most visible and easiest to test. The header keeps URLs clean and stable.
+- There are four common strategies: the **URL path** (`/api/v1/products`), a **request header** (`API-Version: 2`), a **query parameter** (`?version=2`), and a **media type parameter** (`Accept: application/json;version=2`).
+  - The path is the most visible and easiest to test.
+  - The header keeps URLs clean and stable.
 
-- Since **Spring Framework 7** (Boot 4), versioning is **built in**. You choose the strategy once in config, and then add a **`version`** attribute to the mapping, like `@GetMapping(path = "/{id}", version = "2")`. Before Spring 7, people hand-rolled this with `/v1` path prefixes or `headers = "X-API-Version=2"` conditions.
+- Since **Spring Framework 7** (Boot 4), versioning is **built in**.
+  - You choose the strategy once in config, and then add a **`version`** attribute to the mapping, like `@GetMapping(path = "/{id}", version = "2")`.
+  - Before Spring 7, people hand-rolled this with `/v1` path prefixes or `headers = "X-API-Version=2"` conditions.
 
 **Key points:**
-- **Configure once**: Boot exposes `spring.mvc.apiversion.*` properties. The **default** is used when the client sends no version, and versions used in mappings are **detected as supported** automatically.
+- **Configure once**:
+  - Boot exposes `spring.mvc.apiversion.*` properties.
+  - The **default** is used when the client sends no version, and versions used in mappings are **detected as supported** automatically.
 ```yaml
 spring:
   mvc:
@@ -671,7 +834,9 @@ spring:
       default: 1
 ```
 
-- **Version per endpoint**: two methods share one URL, and Spring routes by version. A mapping **without** `version` matches **every** version, so only the endpoints that changed need a v2.
+- **Version per endpoint**:
+  - Two methods share one URL, and Spring routes by version.
+  - A mapping **without** `version` matches **every** version, so only the endpoints that changed need a v2.
 ```java
 @GetMapping(path = "/{id}", version = "1")
 public ProductResponse get(@PathVariable Long id) { ... }
@@ -680,11 +845,18 @@ public ProductResponse get(@PathVariable Long id) { ... }
 public ProductResponseV2 getV2(@PathVariable Long id) { ... }
 ```
 
-- **Baseline versions**: `version = "1.2+"` means "1.2 **and any later** version". The endpoint then keeps working in new versions until a newer mapping replaces it.
+- **Baseline versions**:
+  - `version = "1.2+"` means "1.2 **and any later** version".
+  - The endpoint then keeps working in new versions until a newer mapping replaces it.
 
-- **Errors are automatic**: an **unsupported** version, like `API-Version: 9`, gives **400** (`InvalidApiVersionException`). A **missing** version, when it's required and there's no default, also gives **400** (`MissingApiVersionException`). Both come back as a ProblemDetail.
+- **Errors are automatic**:
+  - An **unsupported** version, like `API-Version: 9`, gives **400** (`InvalidApiVersionException`).
+  - A **missing** version, when it's required and there's no default, also gives **400** (`MissingApiVersionException`).
+  - Both come back as a ProblemDetail.
 
-- **Deprecation**: an **`ApiVersionDeprecationHandler`** bean adds standard response headers (**`Deprecation`**, **`Sunset`**, **`Link`**) to calls on an old version. Clients get a warning before the version is removed.
+- **Deprecation**:
+  - An **`ApiVersionDeprecationHandler`** bean adds standard response headers (**`Deprecation`**, **`Sunset`**, **`Link`**) to calls on an old version.
+  - Clients get a warning before the version is removed.
 ```java
 @Bean
 ApiVersionDeprecationHandler apiVersionDeprecationHandler() {
@@ -697,28 +869,38 @@ ApiVersionDeprecationHandler apiVersionDeprecationHandler() {
 **Follow-ups:**
 
 ### Q: Which strategy would you choose, and why?
-- For a **public API**, I'd pick the **URL path**: it's obvious, cache-friendly, and easy to try in a browser. For **internal services**, a **header** keeps resource URLs stable, so a product's URL doesn't change between versions.
+- For a **public API**, I'd pick the **URL path**: it's obvious, cache-friendly, and easy to try in a browser.
+  - For **internal services**, a **header** keeps resource URLs stable, so a product's URL doesn't change between versions.
 
 - The most important thing is to pick **one strategy** and use it **consistently** across all services.
 
 ---
 
 ### Q: How do you retire an old version?
-- First, **announce** it with `Deprecation` and `Sunset` headers and in the docs. Then **monitor** traffic per version, for example with metrics tagged by version, and remove the old version only when usage drops to zero or the sunset date passes.
+- First, **announce** it with `Deprecation` and `Sunset` headers and in the docs.
+  - Then **monitor** traffic per version, for example with metrics tagged by version, and remove the old version only when usage drops to zero or the sunset date passes.
 
-- Support at most **two versions** at a time. Each extra version is code you still have to maintain and test.
+- Support at most **two versions** at a time.
+  - Each extra version is code you still have to maintain and test.
 
 ## REST 16 — RestTemplate vs WebClient vs RestClient — which to use today; HTTP interface clients (@HttpExchange)
 
 **Answer:**
-- **RestTemplate** is the old **blocking** client with many `getForObject`/`exchange` overloads. It's in **maintenance mode**: it still works, but gets no new features and is **planned for deprecation**, so new code shouldn't use it.
+- **RestTemplate** is the old **blocking** client with many `getForObject`/`exchange` overloads.
+  - It's in **maintenance mode**: it still works, but gets no new features and is **planned for deprecation**, so new code shouldn't use it.
 
-- **WebClient** is the **reactive, non-blocking** client from WebFlux. I use it in **reactive apps**. Pulling in WebFlux just to make HTTP calls from a normal MVC app is overkill.
+- **WebClient** is the **reactive, non-blocking** client from WebFlux.
+  - I use it in **reactive apps**.
+  - Pulling in WebFlux just to make HTTP calls from a normal MVC app is overkill.
 
-- **RestClient** (Spring 6.1+) is the **modern blocking** client, with the same fluent style as WebClient but synchronous. It's the **default choice for Spring MVC** apps today, especially with **virtual threads**. On top of it, I define calls as an **`@HttpExchange` interface** and Spring generates the implementation, like Feign but built in.
+- **RestClient** (Spring 6.1+) is the **modern blocking** client, with the same fluent style as WebClient but synchronous.
+  - It's the **default choice for Spring MVC** apps today, especially with **virtual threads**.
+  - On top of it, I define calls as an **`@HttpExchange` interface** and Spring generates the implementation, like Feign but built in.
 
 **Key points:**
-- **RestClient fluent API**: you build a request, call `retrieve()`, and convert the body. Error statuses (4xx/5xx) throw **`RestClientResponseException`** subclasses by default.
+- **RestClient fluent API**:
+  - You build a request, call `retrieve()`, and convert the body.
+  - Error statuses (4xx/5xx) throw **`RestClientResponseException`** subclasses by default.
 ```java
 ExchangeRates rates = restClient.get()
         .uri("/latest?base={base}&symbols={to}", "USD", "EUR")
@@ -726,7 +908,9 @@ ExchangeRates rates = restClient.get()
         .body(ExchangeRates.class);
 ```
 
-- **HTTP interface client**: you declare an **interface** with **`@GetExchange`/`@PostExchange`**, using the same parameter annotations as controllers. Spring creates a **proxy** that makes the real call, so there's no HTTP plumbing in business code.
+- **HTTP interface client**:
+  - You declare an **interface** with **`@GetExchange`/`@PostExchange`**, using the same parameter annotations as controllers.
+  - Spring creates a **proxy** that makes the real call, so there's no HTTP plumbing in business code.
 ```java
 @HttpExchange(accept = "application/json")
 public interface ExchangeRateClient {
@@ -735,7 +919,9 @@ public interface ExchangeRateClient {
 }
 ```
 
-- **Boot 4 registers clients for you**: **`@ImportHttpServices`** creates the proxy beans, and properties under **`spring.http.serviceclient.<group>`** set the base URL and timeouts. Before Boot 4, you wired an `HttpServiceProxyFactory` by hand for each client.
+- **Boot 4 registers clients for you**:
+  - **`@ImportHttpServices`** creates the proxy beans, and properties under **`spring.http.serviceclient.<group>`** set the base URL and timeouts.
+  - Before Boot 4, you wired an `HttpServiceProxyFactory` by hand for each client.
 ```java
 @Configuration
 @ImportHttpServices(group = "exchange-rates", types = ExchangeRateClient.class)
@@ -748,14 +934,19 @@ spring.http.serviceclient.exchange-rates:
   read-timeout: 3s
 ```
 
-- **Production concerns**: always set **timeouts**, because the default can wait forever and tie up threads. Translate remote errors into **your own exceptions**: a bad input becomes a 400, and the other service being down becomes a **503**. Inject the **auto-configured `RestClient.Builder`** so you get **tracing/metrics** for free.
+- **Production concerns**:
+  - Always set **timeouts**, because the default can wait forever and tie up threads.
+  - Translate remote errors into **your own exceptions**: a bad input becomes a 400, and the other service being down becomes a **503**.
+  - Inject the **auto-configured `RestClient.Builder`** so you get **tracing/metrics** for free.
 
 **Follow-ups:**
 
 ### Q: Is RestTemplate deprecated?
-- It's in **maintenance mode**: it gets bug fixes but no new features. The Spring team has announced a **planned deprecation** in favor of RestClient, which exposes the same underlying infrastructure through a cleaner API.
+- It's in **maintenance mode**: it gets bug fixes but no new features.
+  - The Spring team has announced a **planned deprecation** in favor of RestClient, which exposes the same underlying infrastructure through a cleaner API.
 
-- Existing RestTemplate code keeps working. A RestClient can even be **created from an existing RestTemplate** (`RestClient.create(restTemplate)`) to migrate gradually.
+- Existing RestTemplate code keeps working.
+  - A RestClient can even be **created from an existing RestTemplate** (`RestClient.create(restTemplate)`) to migrate gradually.
 
 ---
 
@@ -767,4 +958,5 @@ spring.http.serviceclient.exchange-rates:
 ---
 
 ### Q: How is this different from OpenFeign?
-- Spring Cloud **OpenFeign** does the same declarative job but is a **separate library**, and it's now in **maintenance mode**. HTTP interfaces are **built into Spring Framework**, so they're the recommended choice for new code.
+- Spring Cloud **OpenFeign** does the same declarative job but is a **separate library**, and it's now in **maintenance mode**.
+  - HTTP interfaces are **built into Spring Framework**, so they're the recommended choice for new code.
