@@ -78,7 +78,8 @@ class ConcurrentStockReservationTest {
                 reservations.reserve(reservationId, List.of(new StockReservationRequest.Line(1L, 2)));
                 return Outcome.RESERVED;
             } catch (DataIntegrityViolationException ex) {
-                // lost the race to insert the same primary key; order-service retries, the retry is a replay
+                // lost the race to insert the same primary key (the service is called directly here);
+                // over HTTP, ProductController catches this and runs reserve once more, which returns the replay
                 return Outcome.DUPLICATE_KEY;
             }
         });

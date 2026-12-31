@@ -116,6 +116,12 @@
             <artifactId>wiremock-spring-boot</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Pact consumer side: a mock product-service that records the expected interactions into a pact file -->
+        <dependency>
+            <groupId>au.com.dius.pact.consumer</groupId>
+            <artifactId>junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -144,6 +150,10 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <argLine>-javaagent:${org.mockito:mockito-core:jar} -Duser.timezone=UTC</argLine>
+                    <systemPropertyVariables>
+                        <!-- Pact sends anonymous usage data to pact.io unless this is set -->
+                        <pact_do_not_track>true</pact_do_not_track>
+                    </systemPropertyVariables>
                 </configuration>
             </plugin>
         </plugins>

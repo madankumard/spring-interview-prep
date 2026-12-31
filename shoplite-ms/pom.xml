@@ -31,6 +31,7 @@
         <spring-cloud.version>2026.0.1</spring-cloud.version>
         <resilience4j.version>2.4.0</resilience4j.version>
         <wiremock-spring-boot.version>4.4.7</wiremock-spring-boot.version>
+        <pact.version>4.7.8</pact.version>
     </properties>
 
     <dependencyManagement>
@@ -51,6 +52,16 @@
                 <groupId>org.wiremock.integrations</groupId>
                 <artifactId>wiremock-spring-boot</artifactId>
                 <version>${wiremock-spring-boot.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>au.com.dius.pact.consumer</groupId>
+                <artifactId>junit5</artifactId>
+                <version>${pact.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>au.com.dius.pact.provider</groupId>
+                <artifactId>spring7</artifactId>
+                <version>${pact.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
