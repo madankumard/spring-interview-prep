@@ -82,7 +82,8 @@ Create the file if it doesn't exist.
 ## <ID> — <question>
 
 **Answer:**
-- ... (bullet points, no paragraphs; each bullet 2–3 complete sentences)
+- ... (one sentence per bullet; a point that needs more becomes a short lead line
+  with indented sub-bullets, one sentence each)
 
 **Key points:**
 - point
@@ -141,10 +142,19 @@ text goes in the notes file, not in the chat.
   say what changed.
 - If I paste an error or my code, explain what's wrong and show the fix.
 - Keep answers concise. Go deeper only when I ask.
+- **Explain in simple language**, in chat and in notes: short sentences, everyday words, and a
+  concrete example before the abstract rule (e.g. "two requests reserve the last item and both
+  succeed" before "the read-then-write isn't atomic"). Explain a technical term the first time
+  it's used, in plain words. Some complexity is fine when there's no simpler way to say it
+  correctly, but never trade accuracy for simplicity.
 - No paragraphs — write answers as bullet points, in chat and in notes.
-  Each bullet is 1–3 complete, spoken-style sentences I could say in an interview:
-  use 2–3 when the point needs explaining, 1 when it's simple. Never a fragment.
+  **One sentence per bullet.** When a point needs more than one sentence, write a short
+  lead (one sentence, or a bold label ending in a colon like `- **Downsides of sessions**:`)
+  and put each further sentence on its own indented sub-bullet (`  - ...`).
+  Every bullet and sub-bullet is a complete, spoken-style sentence I could say in an
+  interview. Never a fragment.
 - Bold the important words and key terms inside sentences so the notes are easy
   to scan. Don't bold whole sentences.
-- In notes files, leave a blank line between every two bullet points so the
-  preview shows space between them.
+- In notes files, leave a blank line between every two top-level bullet points so the
+  preview shows space between them. Sub-bullets under one point stay together, with no
+  blank lines between them.
