@@ -505,3 +505,94 @@ static void databaseProperties(DynamicPropertyRegistry registry) {
 - In `@DataJpaTest`, the automatic **rollback** after each test does it for you. In tests that really commit, like RANDOM_PORT tests, each test cleans up after itself or uses **unique data**, for example a new random reservation ID per test.
 
 - Restarting the container for every test would also work, but it's slow, so it's rarely done.
+
+## Test 9 — WireMock / MockRestServiceServer
+
+**Answer:**
+- Both let you test code that **calls another HTTP service** without that service running. **WireMock** starts a **real HTTP server** on a random port that answers with stubbed responses. **`MockRestServiceServer`** sends no HTTP at all: it plugs into a `RestClient` or `RestTemplate` and answers requests in memory.
+
+- **WireMock** tests the whole client path: the real HTTP client, connection and **read timeouts**, headers, Jackson, interceptors, and the retry and circuit breaker around the call. It works with any client library, even one that isn't Spring's, so it's the usual choice for **integration tests** of a service's outgoing calls.
+
+- **`MockRestServiceServer`** is part of Spring Test and works with **`@RestClientTest`**, a slice that loads only the client beans. It's very fast and good for checking the **request mapping** (URL, method, headers, body) and the **response mapping**. It can't show what the network does, like a timeout or a slow server, because no request ever leaves the JVM.
+
+**Key points:**
+- **WireMock with Spring Boot:** the `wiremock-spring-boot` library starts one WireMock server per `@ConfigureWireMock` and writes its URL into the property you name. In ShopLite, the `lb://product-service` base URL is replaced by the WireMock URL, so the real `ProductCatalog` calls the fake server.
+```java
+@SpringBootTest
+@EnableWireMock({
+        @ConfigureWireMock(name = "product-service",
+                baseUrlProperties = "spring.http.serviceclient.product-service.base-url"),
+        @ConfigureWireMock(name = "auth-service",
+                baseUrlProperties = "spring.http.serviceclient.auth-service.base-url")
+})
+class ProductCatalogWireMockTest {
+    @InjectWireMock("product-service")
+    private WireMockServer productService;
+}
+```
+
+- **Stub, call, verify:** `stubFor` says what the fake server answers, the test calls the real code, and `verify` checks what was really sent. Verifying the request matters as much as checking the result, because it catches wrong JSON field names and missing headers.
+```java
+productService.stubFor(post("/api/products/reservations").willReturn(okJson("""
+        [{"productId": 1, "name": "Wireless Mouse", "unitPrice": 24.99}]""")));
+catalog.reserve(RESERVATION_ID, List.of(new StockReservationRequest.Line(1L, 2)));
+productService.verify(postRequestedFor(urlEqualTo("/api/products/reservations"))
+        .withHeader("Authorization", equalTo("Bearer customer-token"))
+        .withRequestBody(equalToJson("""
+                {"reservationId": "...", "items": [{"productId": 1, "quantity": 2}]}""")));
+```
+
+- **Failures that only WireMock can show:** `withFixedDelay(1500)` against a read timeout of 1s gives a real **timeout**, so the test proves that the retry tries 3 times and then reports `ProductCatalogUnavailableException`. **Scenarios** answer differently on each call (503, then 500, then 200), which proves that the retry recovers.
+```java
+productService.stubFor(post(RESERVATIONS).inScenario("flaky").whenScenarioStateIs(STARTED)
+        .willReturn(serviceUnavailable()).willSetStateTo("second"));
+productService.verify(3, postRequestedFor(urlEqualTo(RESERVATIONS)));
+```
+
+- **Shared state between tests:** all tests in the class share one Spring context, so the circuit breaker and the cached service token live on from test to test. Reset them in `@BeforeEach`, or failures of one test open the circuit for the next. The WireMock stubs and request log are reset after each test automatically.
+```java
+@BeforeEach
+void startFromAClosedCircuitAndNoCachedToken() {
+    circuitBreakers.circuitBreaker("productService").reset();
+    serviceTokens.invalidate();
+}
+```
+
+- **`MockRestServiceServer` with `@RestClientTest`:** the slice binds the mock server to the `RestClient.Builder`, so the client under test talks to it. In Boot 4, the slice doesn't include the **HTTP service client** auto-configuration, so an `@HttpExchange` client also needs `HttpServiceClientPropertiesAutoConfiguration` and `HttpServiceClientAutoConfiguration` imported, or `spring.http.serviceclient.*` is ignored.
+```java
+@RestClientTest(properties = "spring.http.serviceclient.auth-service.base-url=http://auth-service")
+@Import(AuthServiceClientConfig.class)
+@ImportAutoConfiguration({HttpServiceClientPropertiesAutoConfiguration.class, HttpServiceClientAutoConfiguration.class})
+class AuthTokenClientTest {
+    @Autowired MockRestServiceServer server;
+
+    void logsIn() {
+        server.expect(requestTo("http://auth-service/api/auth/token"))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, basicAuth))
+                .andRespond(withSuccess(TOKEN_JSON, MediaType.APPLICATION_JSON));
+        client.issueToken();
+        server.verify();
+    }
+}
+```
+
+**Follow-ups:**
+
+### Q: Why not just mock ProductCatalogClient with Mockito?
+- A Mockito mock replaces the **whole HTTP layer**, so it proves only that your code calls a Java method. It can't catch a wrong URL, a missing `Authorization` header, a JSON field that doesn't match, or a timeout that isn't configured.
+
+- In ShopLite, the token relay interceptor and the "invalidate the token after a 401" logic only show their effect **on the wire**. Removing the `containsHeader` check makes the release send the customer's token, and only the WireMock test sees it.
+
+---
+
+### Q: WireMock or MockRestServiceServer: which do you pick?
+- Use **`MockRestServiceServer`** for fast, focused tests of one client's request and response mapping, when the client is a Spring `RestClient` or `RestTemplate`.
+
+- Use **WireMock** when the test needs **real HTTP**: timeouts, retries, circuit breakers, interceptors, a non-Spring client, or a full `@SpringBootTest`. Many teams use both: a client slice per client, and a few WireMock integration tests for the failure paths.
+
+---
+
+### Q: Where do the stubs come from, and how do they stay in sync with the real service?
+- Stubs written by hand can **drift**: product-service can rename a field and the WireMock test still passes, because it checks your own assumption. That's the weak spot of both tools.
+
+- **Contract testing** fixes it: the provider publishes contracts, and stubs generated from them are checked against the real provider's tests. Spring Cloud Contract even generates WireMock stubs from the contracts (Test 11).
