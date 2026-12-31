@@ -654,6 +654,97 @@ void putTheStockBack() {
 ---
 
 ### Q: In the duplicate-retry test, the losers get an error. Is that a bug?
-- The **data** is safe: the primary key lets only one insert succeed, and the losing transactions roll back, including their stock change. The losing callers get a 500, and order-service's retry then gets the normal **replay** answer.
+- The **data** is safe: the primary key lets only one insert succeed, and the losing transactions roll back, including their stock change. The test calls the service directly, so it sees that `DataIntegrityViolationException`.
 
-- To make the losers replay directly, lock the product rows **before** checking for an existing reservation. A concurrent duplicate then waits for the winner's commit and finds its reservation, instead of trying to insert it again.
+- Over HTTP, the caller never sees it: `ProductController` catches `DataIntegrityViolationException` and runs `reserve` **once more** in a new transaction. That second run finds the winner's committed reservation and returns the normal **replay** answer.
+
+- Another way is to lock the product rows **before** checking for an existing reservation. A concurrent duplicate then waits for the winner's commit and finds its reservation, instead of trying to insert it again.
+
+## Test 11 — Contract testing — Spring Cloud Contract / Pact; backward compatibility
+
+**Answer:**
+- A **contract** is the agreed shape of one service's API as another service uses it: request path, method, headers, body, and the response fields the caller relies on. A **contract test** checks both sides against the same contract **separately**. The **consumer** proves it sends that request and can handle that response, and the **provider** proves it really answers that way. No one has to run both services together.
+
+- **Pact** is **consumer-driven**. The consumer's tests run against a Pact mock server and write a **pact file** (JSON) with the interactions they used. The provider's build then replays every interaction against itself and fails if any answer doesn't match. **Spring Cloud Contract** works the other way round: the provider writes the contracts, and the plugin generates provider tests plus **WireMock stubs** for consumers. In 2026, Spring Cloud Contract left the Spring Cloud release train and moved to Stubborn.sh, so Pact is the common choice in new projects.
+
+- Contracts protect **backward compatibility**. A provider may add fields or endpoints, because consumers that match by type ignore what they don't use. Renaming or removing a field, changing a type, or changing a status code **breaks** the contract, and the provider's build fails **before** the change is deployed.
+
+**Key points:**
+- **Consumer test (order-service):** each `@Pact` method describes one interaction with a **provider state** (`given`), the request, and the minimal response the consumer needs. **Matchers** like `integerType` and `stringType` check the type, not the example value. The test then calls the real `ProductCatalog` against the mock server, and Pact writes the file only if the test passes.
+```java
+@Pact(consumer = "order-service")
+V4Pact reserveProductsInStock(PactDslWithProvider builder) {
+    return builder
+            .given("products 1 and 3 are in stock")
+            .uponReceiving("a stock reservation for products 1 and 3")
+                .method("POST").path("/api/products/reservations")
+                .matchHeader("Authorization", "Bearer .+", "Bearer customer-token")
+            .willRespondWith()
+                .status(200)
+                .body(newJsonArrayMinLike(1, product -> product.object(item -> {
+                    item.integerType("productId", 1);
+                    item.stringType("name", "Wireless Mouse");
+                    item.decimalType("unitPrice", new BigDecimal("24.99"));
+                })).build())
+            .toPact(V4Pact.class);
+}
+```
+
+- **Provider test (product-service):** `@Provider` and `@PactFolder` load the pact files for this provider, and one `@TestTemplate` runs once **per interaction**. The target here is the real web layer (`@WebMvcTest` with security and the exception handler), with the services mocked. Pact's `spring7` module brings the Spring 7 MockMvc target.
+```java
+@Provider("product-service")
+@PactFolder("../pacts")
+@WebMvcTest(ProductController.class)
+class ProductServicePactVerificationTest {
+    @BeforeEach
+    void replayAgainstMockMvc(PactVerificationContext context) {
+        context.setTarget(new Spring7MockMvcTestTarget(mockMvc));
+    }
+
+    @TestTemplate
+    @ExtendWith(PactVerificationSpring7Provider.class)
+    void honoursTheContract(PactVerificationContext context) {
+        context.verifyInteraction();
+    }
+}
+```
+
+- **Provider states:** the `given("...")` text links an interaction to a `@State` method on the provider side, which prepares the data or mocks for it. The names must match exactly, so they are part of the contract.
+```java
+@State("product 4 has only 3 in stock")
+void productFourAlmostSoldOut() {
+    given(reservations.reserve(any(UUID.class), any())).willThrow(new OutOfStockException(4L, 5, 3));
+}
+```
+
+- **Sharing the pact file:** in a real setup, the consumer's CI **publishes** pacts to a **Pact Broker**, and the provider's CI fetches them. The broker also answers **can-i-deploy**: is this version compatible with what's in production? In ShopLite, the file is committed in `shoplite-ms/pacts/` instead: order-service's tests rewrite it, and product-service verifies the committed version.
+
+- **What it catches:** if product-service renames `name` to `productName`, verification fails with `Actual map is missing the following keys: name`. If order-service starts to need a `currency` field, its own test still passes, but product-service's verification fails until the provider sends it. That's the **consumer-driven** part.
+
+**Follow-ups:**
+
+### Q: How is a contract test different from the WireMock test?
+- A WireMock stub is written by the consumer and **never checked** against the real provider, so it can drift silently. A pact is the same kind of stub, but the provider's build **verifies** it, so both sides are tied to one shared file.
+
+- Contract tests check the **shape** of the API, not the business logic. The provider's own tests still cover that, so contract tests don't replace them.
+
+---
+
+### Q: Why match by type and not by the exact example values?
+- The provider's data differs from the consumer's examples: other names, prices or IDs. Exact values would make every data change break the contract. **Type matchers** say "a string must be here", which is what the consumer actually depends on.
+
+- Use exact values only where the consumer really depends on them, such as a status code or an enum value it switches on.
+
+---
+
+### Q: How do you make a breaking change, like renaming a field?
+- **Expand, then contract**: first add the new field next to the old one, and let consumers move to it, which updates their pacts. Remove the old field only when no consumer's pact uses it anymore, and the broker's **can-i-deploy** check tells you when that's true.
+
+- For bigger changes, offer a **new API version** (ShopLite's `API-Version` header) and keep the old one running until every consumer has moved.
+
+---
+
+### Q: Consumer-driven (Pact) or provider-driven (Spring Cloud Contract)?
+- **Consumer-driven** fits when teams own their consumers: the provider learns exactly which fields are used and can remove the rest safely. It works across languages because the pact file is plain JSON.
+
+- **Provider-driven** fits a public API with many unknown consumers. The provider publishes its contracts and stubs, and consumers test against those stubs.

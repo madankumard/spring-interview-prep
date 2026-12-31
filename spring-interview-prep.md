@@ -355,6 +355,6 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
 - [x] **10.** @Transactional in tests — rollback and pitfalls
 
 **Microservice testing**
-- [ ] **11.** Contract testing — Spring Cloud Contract / Pact; backward compatibility
+- [x] **11.** Contract testing — Spring Cloud Contract / Pact; backward compatibility
 
 ---
