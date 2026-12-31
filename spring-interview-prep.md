@@ -104,7 +104,7 @@ The monolith in `shoplite/` stays frozen as the "before" picture. Do the steps i
   - [x] Transactional Outbox: order-service writes an event row in the same transaction; a scheduled relay sends it to product-service → MS 7
   - [x] Idempotent consumer: product-service ignores a duplicate event/request (processed-event table or idempotency key) → MS 8
 - [ ] docker-compose for everything
-- [ ] Contract test between order-service and product-service → Test 11
+- [x] Contract test between order-service and product-service → Test 11
 - [ ] (Optional) inventory-service as a third service
 
 ### Phase 8 — Modern extras (optional, 1–2 days)
